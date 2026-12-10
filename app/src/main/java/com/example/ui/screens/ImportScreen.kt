@@ -15,8 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -168,7 +168,7 @@ fun ImportScreen(
                 onClick = onOpenInStudio,
                 modifier = Modifier.fillMaxWidth().testTag("import_open_studio_button"),
               ) {
-                Icon(Icons.Outlined.OpenInNew, contentDescription = null)
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("Open in 3D Studio")
               }

@@ -19,8 +19,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -390,7 +390,7 @@ fun SettingsScreen(
               onUpdatePreferences { it.copy(sfxExportEnabled = v) }
             }
             FilledTonalButton(onClick = { onPreviewSound(SoundCue.IMPORT_COMPLETE) }) {
-              Icon(Icons.Outlined.VolumeUp, null)
+              Icon(Icons.AutoMirrored.Outlined.VolumeUp, null)
               Spacer(Modifier.width(8.dp))
               Text("Test Original UI Chime")
             }

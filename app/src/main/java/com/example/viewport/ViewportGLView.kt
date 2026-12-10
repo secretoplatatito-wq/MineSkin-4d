@@ -452,8 +452,7 @@ class MineSkinGLRenderer(
     GLES20.glUniformMatrix4fv(modelLoc, 1, false, modelMat, 0)
     GLES20.glUniform1f(lightEnabledLoc, 1f)
 
-    val useTex = options.showTextures && texId != null
-    if (useTex && texId != null) {
+    if (options.showTextures && texId != null) {
       GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
       GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
       GLES20.glUniform1i(texLoc, 0)

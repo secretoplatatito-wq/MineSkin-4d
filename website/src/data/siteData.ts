@@ -45,8 +45,8 @@ export interface FaqItem {
   answer: string;
 }
 
-export const REPO_SLUG = 'mineskin-4d/MineSkin-4D';
-export const REPO_URL = 'https://github.com/mineskin-4d/MineSkin-4D';
+export const REPO_SLUG = 'secretoplatatito-wq/MineSkin-4d';
+export const REPO_URL = 'https://github.com/secretoplatatito-wq/MineSkin-4d';
 
 export const PIPELINE_STAGES: PipelineStage[] = [
   {

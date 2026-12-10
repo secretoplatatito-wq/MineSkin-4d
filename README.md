@@ -155,7 +155,7 @@ MineSkin-4D/
 
 ## Build Requirements & Commands
 
-- **JDK 17** (Android Gradle Plugin `9.1.1`, Kotlin `2.4.21`)
+- **JDK 21** (Android Gradle Plugin `9.1.1`, Kotlin `2.4.21`, Robolectric API 36)
 - **Node.js 20+** (for `website/`)
 
 ```bash

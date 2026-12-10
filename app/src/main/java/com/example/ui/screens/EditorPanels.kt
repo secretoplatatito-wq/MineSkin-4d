@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MergeType
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -24,7 +25,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FilterCenterFocus
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.MergeType
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -137,7 +137,7 @@ fun OutlinerPanel(
             }
             if (project.model.parts.size > 1) {
               IconButton(onClick = { onMergeNext(part.id) }) {
-                Icon(Icons.Outlined.MergeType, contentDescription = "Merge with next part")
+                Icon(Icons.AutoMirrored.Outlined.MergeType, contentDescription = "Merge with next part")
               }
               IconButton(onClick = { onDelete(part.id) }) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete part")
