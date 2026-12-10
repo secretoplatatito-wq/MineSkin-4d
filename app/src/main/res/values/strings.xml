@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MineSkin 4D</string>
+    <string name="app_tagline">3D Model Prep, Rigging &amp; Bedrock Export</string>
+    <string name="file_provider_authority" translatable="false">com.aistudio.mineskin4d.mskmx.fileprovider</string>
+</resources>

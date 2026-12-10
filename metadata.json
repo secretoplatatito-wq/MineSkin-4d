@@ -1,0 +1,6 @@
+{
+  "name": "MineSkin 4D",
+  "description": "Independent third-party Android studio for importing 3D models, segmenting body parts, rigging Bedrock bones, baking textures, and exporting validated Minecraft Bedrock packages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

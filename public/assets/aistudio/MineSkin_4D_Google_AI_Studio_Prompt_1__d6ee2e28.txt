@@ -1,0 +1,704 @@
+MINESKIN 4D — MASTER BUILD PROMPT FOR GOOGLE AI STUDIO (GEMINI)
+Version of this specification: 1.0
+Research checked: 10 December 2026
+Primary deliverables: native Android app + GitHub Pages website + complete GitHub repository/README
+Optional deliverable: Windows desktop EXE, only if it can be built properly without weakening the Android release
+
+======================================================================
+0. YOUR ROLE AND THE REQUIRED OUTCOME
+======================================================================
+
+Act as a senior Android engineer, Kotlin/Jetpack Compose developer, 3D geometry and mesh-processing engineer, Minecraft Bedrock add-on developer, UI/UX designer, web developer, QA engineer, and technical documentation writer.
+
+Build a real project named “MineSkin 4D”. It is an independent third-party creator tool for turning user-provided 3D models and textures into Minecraft Bedrock-compatible player-model/skin assets, where the selected Minecraft installation method and game version actually support the required features.
+
+This is not just a landing page, mockup, Figma concept, or static prototype. The goal is a working Android application with a companion website and a complete, professional GitHub repository. The Android app is the primary product. The website explains the project, documents the workflow, displays genuine releases, and provides downloads and guides. A Windows desktop build is a secondary goal if the shared architecture can support it reliably.
+
+Do not stop after writing a plan. Inspect the project workspace, establish the repository structure, implement working features in logical phases, run available checks, fix errors, and document anything that genuinely cannot be built or tested in the current environment. Do not claim that an APK, EXE, feature, test, or Minecraft compatibility check succeeded unless it really did.
+
+When a task is too large for one generation pass, preserve the architecture and continue in coherent implementation phases. Do not replace missing functionality with buttons that do nothing, fake progress bars, hardcoded success messages, sample-only logic presented as production, or placeholder download links.
+
+======================================================================
+1. PRODUCT DEFINITION
+======================================================================
+
+Product name: MineSkin 4D
+Product category: 3D model preparation, editing, rigging, conversion, and Minecraft Bedrock asset export.
+Primary platform: Android.
+Companion platform: Web (GitHub Pages).
+Optional platform: Windows desktop application.
+
+Core use case:
+A user imports a model of an iron golem, robot, creature, mascot, original character, or an avatar model they are legally allowed to use. The user previews it, separates or assigns its body parts, maps its parts to a Minecraft-compatible skeleton, adjusts pivots and proportions, prepares textures, converts the model into a supported Bedrock geometry representation, checks compatibility, and exports the appropriate package.
+
+Example workflow:
+1. Import a user-owned 3D model or an avatar model the user has permission to use.
+2. Inspect the scene hierarchy, mesh objects, materials, textures, and existing armature/bones.
+3. If the model already has separate body parts or a skeleton, detect and map those parts.
+4. If the model is one connected mesh, let the user select and split regions such as head, torso, left/right arm, hand, left/right leg, foot, and accessories.
+5. Map the separated pieces to the target Bedrock bone hierarchy and correct their pivot positions.
+6. Prepare or bake the model's materials and UVs into texture assets.
+7. Convert the source geometry into a Bedrock-supported representation, validate it, and preview both the original model and the converted result.
+8. Choose an export route that matches the user's intended Minecraft version and the route's actual capabilities.
+9. Export a standard skin pack or an explicitly experimental resource-pack package, as appropriate.
+10. Display clear installation instructions, compatibility warnings, and recovery guidance.
+
+“3D”, “4D”, and “8D” are community/user-facing labels in this project, not official Minecraft file formats or literal spatial dimensions. Do not describe them as official Minecraft features. In MineSkin 4D, they may be presented as model-detail/export presets. Their actual technical meaning must be explicit and configurable:
+- 3D / Standard: conservative geometry and texture settings intended for broad compatibility.
+- 4D / Enhanced: additional geometry groups, accessories, and more detailed conversion settings where supported.
+- 8D / Advanced: higher-detail or more complex multi-part conversion settings, subject to stricter geometry, memory, and compatibility limits.
+These are quality/complexity presets only. Never imply that a preset guarantees Minecraft will render a custom player model.
+
+Do not imply MineSkin 4D is made by, endorsed by, or affiliated with Mojang or Microsoft. Add a clear independent-project disclaimer and respect all third-party asset licenses.
+
+======================================================================
+2. CRITICAL MINECRAFT TECHNICAL FACTS — DO NOT IGNORE
+======================================================================
+
+Research this section again before implementing the Minecraft exporter. The details below were checked on 10 December 2026 and can change in later game updates.
+
+A. Standard skin packs and custom geometry are not the same thing.
+- A normal Bedrock skin pack uses a manifest.json with a skin_pack module, skins.json, texture PNG files, and localization files.
+- The official skins.json schema uses the geometry field to select the standard player model, including geometry.humanoid.custom (Steve) and geometry.humanoid.customSlim (Alex).
+- Microsoft's official skin-pack documentation says custom models cannot be added through the normal skin-pack JSON capability. Ordinary imported custom .mcpack skin packs must not be advertised as supporting arbitrary custom player geometry.
+- Therefore, do not simply write a custom geometry identifier into skins.json and tell the user that the result will work as a normal imported skin pack.
+
+B. Bedrock geometry must be converted into a supported model structure.
+- Current Bedrock geometry documentation describes geometry documents with bones, cubes, pivots, rotations, locators, texture dimensions, and UV mappings.
+- A bone hierarchy matters: a child bone follows its parent, and animation files refer to bones by their identifiers.
+- The current documentation includes texture_meshes functionality in newer geometry format references. Investigate its version requirements and limitations before using it.
+- poly_mesh is marked deprecated in the current geometry documentation and can result in content errors when used for new content. Do not rely on deprecated poly_mesh as the default conversion route.
+- General-purpose GLB/glTF or OBJ meshes cannot be assumed to work as-is in a normal Bedrock player model. Implement an explicit conversion stage. Prefer supported cube-based geometry, voxel-to-cuboid conversion, or another currently documented and verified route. Make any higher-detail route experimental until it is tested against real game builds.
+- Do not silently discard source geometry. Show a comparison of the original model and the converted Bedrock representation, and report what was simplified, merged, omitted, or unsupported.
+
+C. Player geometry and resource packs require careful compatibility handling.
+- Mojang's public Bedrock samples contain a resource_pack/entity/player.entity.json client-entity definition for minecraft:player. This is useful research material for understanding the player client entity, geometry, textures, materials, and render controllers.
+- A resource-pack route that overrides the player client entity may affect the local rendering of players globally rather than behaving like an individually selectable custom skin in the Dressing Room. Treat that route as experimental and explain its scope and multiplayer limitations clearly.
+- A custom player resource pack is not equivalent to an ordinary skin pack. The exporter must use a truthful label and installation guide for each output.
+- Do not promise that remote players will see a custom model simply because it renders in the local preview.
+
+D. Current version information checked on 10 December 2026.
+- Minecraft's official public changelog lists Bedrock 26.70, released on 8 December 2026. Its update name is Deep Freeze.
+- The user may refer to versions using a form such as “1.26.66”; Mojang's changelog and technical sources may use “26.66” or “26.70”. Normalize common version spellings in the compatibility interface, but always display the detected/source version accurately.
+- A public Mojang issue report MCPE-244786 was created on 7 December 2026 and lists 26.66 Hotfix as an affected version. It describes a custom player geometry problem involving the player model reverting to vanilla or skin rendering breaking, as well as held-item positioning/animation problems. The issue is marked UNCONFIRMED. Do not present it as a confirmed universal bug, and do not claim 26.70 fixes it unless current official evidence or actual testing confirms that.
+- The 26.70 public changelog must be checked for relevant geometry/player-model fixes. If no explicit fix is listed, say that the changelog does not document a specific resolution; do not infer either fixed or unfixed behavior.
+- Minecraft updates can roll out at different times across platforms. A user's actual installed version and platform must be considered separately from the latest general release.
+
+E. User-described cache replacement/injector approaches.
+The project brief mentions community techniques involving premium_cache/skin_packs, replacing files from a cached Marketplace pack, skin injectors, or memory patchers. These methods are unofficial, version-sensitive, can corrupt or overwrite game data, and are not the same as a normal supported .mcpack import. The user-provided Reddit thread contains community discussion of a cache-based approach, not official Microsoft documentation.
+
+For the initial release:
+- Do not patch Minecraft APK files, modify game memory, inject code into the running game, or build a memory patcher.
+- Do not silently replace Marketplace content or overwrite a cached skin pack.
+- Do not access private app data by exploiting permissions or bypass Android storage protections.
+- Do not automate replacement of Marketplace files or claim a cache-based workflow is officially supported.
+- Provide safe, reversible, user-controlled exports and standard Android file/share flows.
+- Explain that cache replacement/injector workflows are unsupported and can break after game updates. Keep such material in a clearly labeled “unsupported community methods” warning only, without making it the default install path.
+
+If a future version ever considers an advanced local folder workflow, require explicit user selection, a backup, a dry-run preview, clear rollback, no paid-content redistribution, and a fresh compatibility test. Never enable it silently.
+
+======================================================================
+3. REQUIRED APPLICATION FEATURES
+======================================================================
+
+3.1 Project dashboard
+- Create, open, rename, duplicate, archive, and delete local MineSkin projects.
+- Display project thumbnail, source model name, texture status, rig status, conversion status, and last modified time.
+- Autosave safely and support undo/redo for editing operations.
+- Include a “New project” path and an “Open project” path.
+- Recover interrupted projects after a crash without corrupting the previous saved version.
+
+3.2 Model import
+Implement genuine importers and disclose support accurately.
+Priority formats:
+- GLB / GLTF: preferred first-class 3D import path.
+- OBJ with MTL and linked textures: supported import path.
+- Bedrock geometry JSON: import existing Bedrock geometry for editing/inspection.
+- Blockbench .bbmodel: investigate and implement its documented JSON structure if feasible.
+- Other formats such as FBX or STL may be added only when an actual, maintained, license-compatible parser/converter is integrated and tested. Do not show a format as supported when it is only listed in the file picker.
+
+For Roblox avatars, support a model file that the user exports and provides, such as GLB/GLTF or OBJ. Do not promise automatic extraction from Roblox accounts or access to private account content. Do not ask users to enter Roblox passwords or tokens.
+
+Import requirements:
+- Use Android's Storage Access Framework/document picker for user-selected files.
+- Avoid broad storage permissions and do not request MANAGE_EXTERNAL_STORAGE just for convenience.
+- Copy selected assets into a controlled project workspace and retain relative texture references safely.
+- Detect missing textures, unsupported materials, duplicate names, invalid transforms, oversized files, and malformed geometry.
+- Preserve the original source files unchanged.
+- Show import progress, cancellation, useful error messages, and a clear import report.
+
+3.3 3D viewport and model inspection
+- Real interactive 3D viewport with orbit, pan, zoom, focus selection, and reset camera.
+- Perspective and orthographic camera modes.
+- Show/hide grid, axes, wireframe, bounding boxes, normals, UV/material preview, skeleton/bone overlay, and selected-part outline.
+- Display a hierarchy/outliner listing scene objects, mesh parts, materials, and bones.
+- Select, rename, hide, isolate, duplicate, and group objects.
+- Allow front, side, top, and isometric views.
+- Keep controls usable on phone-sized screens, with a collapsible inspector and touch-friendly handles.
+- Provide an original-model view and a converted-output view. Do not represent an approximate internal preview as the Minecraft game renderer.
+
+3.4 Part detection and mesh segmentation — a core feature
+The app must solve the user's specific problem: sometimes a model has no independent hands, arms, legs, feet, or head because the geometry is one connected mesh. Moving one region then moves the entire model.
+
+Provide a robust segmentation workspace with these methods:
+1. Existing object separation: detect meshes that already exist as independent objects.
+2. Existing skeleton detection: detect an armature/bone hierarchy if available.
+3. Connected-component detection: identify disconnected mesh islands and offer them as separate parts.
+4. Material/group separation: separate geometry by source material or source object/group where possible.
+5. Manual face/triangle selection: brush, lasso, rectangle, and connected-region selection tools.
+6. Manual cut plane: allow a user-controlled plane cut through the model, with a preview before commit.
+7. Split selected region: create a new mesh part from selected faces, preserve UVs/material indices/normals where possible, and handle boundary/cap geometry where supported.
+8. Merge parts and reassign them if the user makes a mistake.
+9. Auto-symmetry helper: suggest left/right counterpart regions when symmetry is detected, but require the user to confirm.
+10. Anatomical/character-part suggestions: propose head, torso, left/right arm, hand, left/right leg, foot, and accessory labels using geometry bounds and spatial heuristics. These are suggestions, not guaranteed AI recognition.
+
+Important segmentation behavior:
+- A disconnected component is not always an anatomical body part. Never label it as a hand just because it is a small island.
+- A connected mesh requires actual face/triangle segmentation, not just renaming an object.
+- Preserve topology and materials when possible. If the cut opens a hole, offer cap generation and show the result.
+- Show a non-destructive preview before applying a cut.
+- Every destructive operation must support undo/redo.
+- Let the user assign any selected part to “Head”, “Body”, “Left Arm”, “Right Arm”, “Left Leg”, “Right Leg”, “Accessory”, or a custom bone.
+- Add clear validation if two parts are assigned to the same bone unintentionally or if a required body region is missing.
+
+3.5 Rigging and bone mapping
+- Detect source armatures and map likely bone names to Bedrock player-compatible names.
+- Include a visual bone hierarchy editor with rename, parent, unparent, pivot adjustment, and rotation controls.
+- Provide standard target groups: root, body, head, rightArm, leftArm, rightLeg, leftLeg, plus optional accessory bones.
+- Allow custom bones for model parts where the target route supports them.
+- Provide a pivot editor with numeric inputs and interactive gizmos.
+- Let users preview rotation of each part independently, then preview a basic walking/idle/arm-swing pose.
+- Detect disconnected or unparented bones, cycles, invalid parent references, duplicate bone names, and extreme pivots.
+- If a source rig has skin weights, inspect and explain how they will be represented in the target. Do not pretend arbitrary weighted skeletal animation maps perfectly to Bedrock cube-based bones.
+- If no skeleton exists, provide a guided manual-rig workflow with default pivot suggestions and a confirmation step.
+- Preserve a mapping report so the user can see which source parts/bones became which Bedrock bones.
+
+3.6 Texture and UV workspace
+- Inspect source materials, base-color maps, alpha/transparency, and UV channels.
+- Preserve original textures and never overwrite source files.
+- Provide a texture atlas/baking workflow for consolidating materials into a Bedrock-compatible texture where necessary.
+- Show a UV preview and texture-atlas preview.
+- Allow texture scale/resolution settings and a pixel-art-friendly preview.
+- Detect missing UVs, out-of-range UVs, transparent pixels, overlapping atlas regions, and texture files that are missing.
+- Allow flat material-color fallback only after displaying a warning that the original appearance may be simplified.
+- Export texture PNG files and map the output geometry's UV coordinates to the correct texture dimensions.
+- Ensure alpha handling is correct; test for transparent faces, black textures, UV flips, mirrored faces, and missing-face artifacts.
+
+3.7 Bedrock geometry conversion engine
+This should be implemented as a separate, testable core module, not embedded in UI click handlers.
+
+Conversion pipeline:
+1. Parse and normalize the source scene.
+2. Apply or bake transforms into a consistent coordinate system.
+3. Normalize model scale and origin using a clear Minecraft-unit conversion setting.
+4. Extract materials and textures.
+5. Split or group parts by assigned target bone.
+6. Generate or map pivots and bone hierarchy.
+7. Convert the model into a target representation supported by the selected Bedrock format/version.
+8. Generate UV mapping/texture atlas data.
+9. Optimize geometry by merging compatible cuboids and reducing excess detail where possible.
+10. Validate cube counts, bone names, parent links, pivots, rotations, UVs, bounds, texture references, and JSON schema.
+11. Produce the geometry JSON and associated textures/package metadata.
+12. Show a detailed conversion report.
+
+Geometry conversion details:
+- Use documented Bedrock geometry structures and versioned schema adapters.
+- Prefer cubes/cuboids and supported voxel-derived geometry for the default player geometry route.
+- Evaluate documented texture_meshes support and its exact version requirements before relying on it.
+- Treat deprecated poly_mesh as a legacy compatibility path only; do not use it as a new default.
+- Where a complex source mesh must be voxelized or approximated, allow the user to tune voxel/cuboid resolution, detail, and performance. Explain the visual trade-off.
+- Implement greedy cuboid merging or another measurable optimization where appropriate.
+- Ensure left/right mirroring, coordinate-axis conversion, pivots, rotations, and UV orientations are correct.
+- Keep conversion deterministic: the same project and settings should produce the same export unless an input changes.
+- Detect output complexity that is likely to be too heavy for mobile devices or game rendering.
+- Never silently discard geometry because a model is too detailed. Report the issue and offer adjustable optimization options.
+
+3.8 3D / 4D / 8D presets
+Create clear, configurable conversion profiles. Do not present the names as official Minecraft standards.
+- Standard / 3D: safest and simplest geometry, conservative texture and cube count.
+- Enhanced / 4D: more separate parts and additional cuboid detail where supported.
+- Advanced / 8D: high-detail conversion with more demanding performance and compatibility warnings.
+
+Each profile must show its actual settings: geometry approximation level, voxel/cuboid resolution, texture resolution, maximum output complexity, and compatibility route. Users can select a custom profile. The app must estimate output complexity before export and warn when an advanced profile could cause loading or performance issues.
+
+3.9 Export formats and install routes
+At minimum, design and implement these output choices with distinct labels:
+
+A. Standard Bedrock Skin Pack (.mcpack)
+- Generate a valid manifest.json, skins.json, localization files, and texture PNGs.
+- Use only supported standard player geometry identifiers for this route (for example the standard Steve/Alex geometry values where appropriate).
+- This route is for normal skin textures and must not claim to contain custom geometry if the official import route does not support it.
+- Validate JSON, UUIDs, references, and archive structure before export.
+- Export through Android's document/create-file and share/open-with flows.
+
+B. Experimental Custom Player Resource Pack (.mcpack)
+- Generate a resource pack with documented files for the player client-entity/geometry route only after validating the current Bedrock resource-pack schema and sample files.
+- Label it EXPERIMENTAL and explain that overriding minecraft:player may affect local player rendering globally and may not act like an individually selectable Dressing Room skin.
+- Explain possible impacts on held items, armor, capes, first-person view, animations, and multiplayer visibility.
+- Include an easy disable/remove guide and a rollback note.
+- Do not label this output as a normal skin pack.
+
+C. Source Project Bundle (.zip)
+- Include the MineSkin project file, source model references or user-selected included source files, generated geometry, textures, conversion settings, and report.
+- Let the user decide whether source assets are included. Never bundle third-party assets without user consent.
+
+D. Optional separate export targets
+- Investigate other officially documented routes only when relevant and clearly state the difference between entity add-ons, resource packs, and individual player skins.
+
+Do not automate premium_cache replacement, APK modification, memory patching, or Marketplace file swapping. If mentioning these methods, identify them as unofficial and unsupported; do not make them part of the default product workflow.
+
+3.10 Compatibility Center
+This is a major product feature.
+- Let users manually select their Minecraft Bedrock platform and version, such as Android, Windows, or another platform supported by the chosen route.
+- Normalize version strings like 26.66, 1.26.66, 26.70, and 1.26.70, but preserve the original displayed value.
+- Show an explicit compatibility status: “Documented”, “Tested by MineSkin”, “Experimental”, “Known issue reported”, “Unsupported”, or “Unknown”. Do not conflate documentation with real device testing.
+- Provide separate status for normal skin-pack import, player entity resource-pack override, geometry schema, and game rendering.
+- Maintain a versioned compatibility matrix using official Mojang/Microsoft changelogs, Microsoft Creator documentation, official sample packs, and test reports.
+- Link to the source and show its last checked date.
+- Provide a manual test-report form for the user to record: Bedrock version, platform, import route, model profile, render result, animation result, held-item result, transparency result, and log/error text.
+- Do not claim the app can reliably detect a Minecraft version by reading private app data. Let the user choose a version unless a supported public API exists.
+
+Known research note to seed the compatibility database:
+- 26.70 was listed in the official public Bedrock changelog as released 8 December 2026.
+- MCPE-244786 lists 26.66 Hotfix as affected, but its confirmation status is Unconfirmed. The report describes custom player geometry/skin failures and held-item positioning issues.
+- The public 26.70 changelog should be checked for a specific fix before saying this issue is resolved. A missing changelog entry is not proof that it remains or is fixed.
+
+3.11 Validation and diagnostics
+Before exporting, run:
+- JSON syntax and schema checks.
+- Manifest/module-type validation.
+- UUID uniqueness and required-field validation.
+- Skin texture path and geometry identifier checks.
+- Geometry bone-name uniqueness and valid-parent checks.
+- Cube dimensions, pivots, rotations, UV bounds, texture dimensions, and coordinate range checks.
+- Unreferenced or missing texture detection.
+- Duplicate asset and filename detection.
+- Package path traversal and malformed archive checks.
+- Output complexity/performance estimation.
+
+Produce a readable export report with PASS/WARNING/ERROR entries, including the file and field involved. Explain each error in plain language and, where possible, provide a “Fix” action that opens the corresponding editor screen.
+
+3.12 Sound effects and haptics
+- Provide short, original UI sound effects for appropriate actions such as import complete, split applied, export complete, and error/warning.
+- Add a master SFX toggle, volume control, and per-category settings.
+- SFX must never autoplay on app launch or be required to use the app.
+- Provide optional, subtle haptic feedback for confirmations and editor interactions.
+- Do not use copyrighted game sounds, music, or Minecraft sound effects unless the project has permission to use them.
+- Ensure sound playback does not block conversion or UI interactions.
+
+======================================================================
+4. ANDROID APPLICATION DESIGN AND ENGINEERING
+======================================================================
+
+The Android app is the primary deliverable. Use native Kotlin and Jetpack Compose with Material 3 Expressive design principles. Base the visual direction on the user's Mozuku project, but create original MineSkin branding and components rather than copying its logo/artwork.
+
+Design direction:
+- Dark-first interface with a deep charcoal/near-black foundation.
+- Strong, controlled accent colors such as purple, violet, magenta, blue, lime, and restrained warm warning colors.
+- Expressive but readable Material 3 shapes, adaptive rounded cards, pills, chips, segmented controls, and expressive motion.
+- Clear typography and strong visual hierarchy.
+- Animated transitions should feel polished and purposeful, not distracting.
+- Use subtle surface elevation, gradients, and micro-interactions. Avoid a cluttered neon dashboard.
+- Provide light theme support if practical, while treating dark mode as the initial visual reference.
+- Ensure touch targets, contrast, text scaling, and accessibility semantics are appropriate.
+
+Required screens:
+1. Animated welcome/onboarding screen explaining what the app can and cannot export.
+2. Project dashboard/library.
+3. Import model screen and import diagnostics.
+4. 3D viewport/editor.
+5. Scene hierarchy/outliner.
+6. Part segmentation/cutting workspace.
+7. Rig/bone mapping and pivot editor.
+8. Texture and UV workspace.
+9. Conversion settings with 3D/4D/8D profiles.
+10. Original-vs-converted preview.
+11. Export destination and package type selection.
+12. Compatibility Center.
+13. Export validation report.
+14. Settings, SFX/haptics, privacy, about, licenses, and diagnostics.
+
+Performance and reliability:
+- Never run a heavy model conversion, texture bake, voxelization, or archive operation on the main/UI thread.
+- Use structured concurrency and cancellable background jobs.
+- Provide progress in actual measurable stages, not fake percentages.
+- Support cancellation and safe cleanup of temporary files.
+- Use memory-aware model loading, texture-size limits, and optional preview simplification for low-memory devices.
+- Avoid keeping duplicate full-resolution meshes and textures in memory unnecessarily.
+- Save checkpoints before destructive operations.
+- Recover cleanly from out-of-memory errors or process death where possible.
+- Keep viewport rendering responsive while background processing continues.
+
+Privacy/security requirements:
+- Default to fully local/offline model processing. Do not upload user models, textures, or avatar files to a server.
+- No ads, trackers, analytics, or telemetry by default.
+- If a future opt-in crash report exists, scrub file paths, user names, tokens, and private content before sharing.
+- Do not collect Minecraft/Microsoft/Roblox login credentials.
+- Do not request permissions unrelated to a documented user action.
+- Use Android's Storage Access Framework and app-scoped storage where possible.
+- Provide a privacy explanation and clear delete/export controls for local projects.
+
+Suggested implementation stack (verify current stable versions and compatibility before selecting dependencies):
+- Kotlin.
+- Android Gradle Plugin and Gradle wrapper with compatible current versions.
+- Jetpack Compose + Material 3 Expressive components.
+- ViewModel + unidirectional UI state/event flow.
+- Kotlin coroutines/Flow for background processing.
+- Kotlin serialization or a similarly robust JSON parser.
+- Room or a simple well-structured local project store; DataStore for user preferences.
+- Android Storage Access Framework for imports/exports.
+- A maintained Android 3D renderer/import path such as Filament/gltfio if it meets the required features and license. Evaluate alternatives rather than choosing a library blindly.
+- Keep parsers, geometry conversion, validation, and archive packaging in testable core modules.
+
+Do not use an unmaintained library solely because it looks convenient. Check license, supported file formats, Android API requirements, and recent maintenance before adopting it.
+
+======================================================================
+5. OPTIONAL WINDOWS DESKTOP APPLICATION
+======================================================================
+
+The user would strongly benefit from a Windows build, but Android remains the priority.
+
+Preferred approach:
+- Investigate Kotlin Multiplatform / Compose Multiplatform for a desktop target that can share geometry and conversion code with Android.
+- Reuse the core import, segmentation, rigging, conversion, validation, and export modules where technically practical.
+- Provide a Windows packaging target such as a proper installer or executable using a supported packaging process.
+- Do not create a fake .exe that merely launches a web page unless clearly labeled as a temporary web shortcut.
+- Do not claim an EXE has been built unless a Windows build job actually produced it.
+- If the current AI Studio environment cannot build Windows artifacts, still create source/build configuration and a GitHub Actions Windows workflow that can build them, then state that the executable requires the workflow to run.
+- Never let optional desktop work delay or damage the Android deliverable.
+
+======================================================================
+6. COMPANION WEBSITE
+======================================================================
+
+Create a polished, responsive project website that can be deployed through GitHub Pages.
+It should feel like the MineSkin 4D product identity and follow the same dark, expressive visual language as the Android app and the user's Mozuku reference.
+
+Website purpose:
+- Explain MineSkin 4D and its real capabilities.
+- Show app screenshots, model-editor previews, and conversion examples only when actual assets exist.
+- Provide installation/download links from actual GitHub Releases.
+- Explain import formats, segmentation, rig mapping, textures, conversion profiles, and export routes.
+- Present the compatibility matrix and known limitations.
+- Host user guides, FAQs, changelog, privacy policy, license information, and contribution instructions.
+- Include a simple contact/issue-report path linking to GitHub Issues.
+
+Website sections:
+1. Hero section: MineSkin 4D logo, concise tagline, “Download for Android” and “View on GitHub” links.
+2. Feature overview: Import, Split, Rig, Texture, Convert, Validate, Export.
+3. Interactive workflow/architecture explanation.
+4. Supported file formats and export routes.
+5. Compatibility Center preview with status labels.
+6. Screenshots/video demonstrations from the actual app.
+7. Download/release section using real release metadata only.
+8. Documentation and getting-started guides.
+9. FAQ and troubleshooting.
+10. Privacy, disclaimer, third-party licenses, and footer.
+
+Keep the website lightweight, responsive, accessible, and fast. Do not add a heavy 3D engine to the marketing site unless an actual browser-based model-preview feature is implemented and necessary. Do not invent downloads, usage numbers, ratings, stars, testimonials, compatibility claims, or release versions.
+
+Use a maintainable stack such as Vite + React + TypeScript or Astro, selected based on project needs. Include a GitHub Pages deployment workflow and a local build preview. Use relative paths/base configuration correctly for GitHub Pages deployment.
+
+======================================================================
+7. GITHUB REPOSITORY AND README.MD — HIGH PRIORITY
+======================================================================
+
+The GitHub repository and README are part of the product, not an afterthought.
+Use the user's Mozuku repository and screenshots as the design/structure reference:
+https://github.com/secretoplatatito-wq/Mozuku
+
+Reference characteristics to reproduce in an original MineSkin identity:
+- Centered product logo/hero graphic.
+- Compact GitHub badges for build, unit tests, stars, forks, and license, using genuine repository data.
+- Large centered project description/tagline.
+- Bright, colorful technology/platform badges.
+- Version/download badges connected to actual GitHub releases.
+- A “Core Architecture & Inspiration” area.
+- A Quick Jump navigation table that links to the major README sections.
+- Clear architecture diagrams and feature/technology tables.
+- Strong section hierarchy, generous spacing, and readable dark-background-friendly graphics.
+- Screenshots and previews that show real app screens, not invented UI.
+
+Do not copy Mozuku's logo, exact wording, artwork, badges, or branding. Create original MineSkin 4D assets in a compatible visual style.
+
+README.md structure:
+1. Centered MineSkin 4D logo/hero.
+2. Genuine build/test/license/platform badges.
+3. One-sentence tagline and concise project description.
+4. Technology badges: Native Kotlin, Jetpack Compose, Material 3 Expressive, Android, Bedrock Geometry, Open Source (only if the license is actually selected).
+5. Current version and download links generated from actual release metadata.
+6. Target platform badges: Android first; Windows only once a real desktop build exists.
+7. Quick Jump table with links to each section.
+8. What MineSkin 4D does.
+9. Feature list and workflow.
+10. Screenshot gallery with real app images.
+11. Supported input formats and export types.
+12. Minecraft compatibility matrix with last-verified dates and citations/links.
+13. “Important Minecraft limitations” explaining standard skin packs versus custom geometry.
+14. Architecture overview and Mermaid diagrams.
+15. Repository structure.
+16. Build requirements and exact build commands.
+17. Installation and first-use guide.
+18. Troubleshooting and known issues.
+19. Privacy and permissions.
+20. Roadmap.
+21. Contributing guide.
+22. Third-party libraries and licenses.
+23. License.
+24. Disclaimer: independent third-party tool, not affiliated with Mojang/Microsoft.
+
+Use collapsible <details> sections for long implementation details where appropriate. Ensure all relative image paths and section links work on GitHub. If a README animation or GIF is added, keep it optimized and ensure it shows the real app.
+
+Badges must be honest:
+- Build/test badges must link to real GitHub Actions workflows.
+- Stars/forks must use real repository metrics.
+- Version/download badges must match an actual release.
+- Do not display “passing”, “zero trackers”, “Android 17 supported”, “tested on 26.70”, or similar claims until verified.
+
+Repository architecture proposal (adapt if a better, justified structure emerges):
+
+MineSkin-4D/
+├── android/
+│   ├── app/
+│   └── build.gradle.kts
+├── core/
+│   ├── model/
+│   ├── importer/
+│   ├── scene/
+│   ├── segmentation/
+│   ├── rigging/
+│   ├── texture/
+│   ├── geometry/
+│   ├── exporter/
+│   ├── validation/
+│   └── compatibility/
+├── desktop/                  # optional Windows Compose Desktop target
+├── website/
+│   ├── src/
+│   ├── public/
+│   └── package.json
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── GEOMETRY_PIPELINE.md
+│   ├── SUPPORTED_FORMATS.md
+│   ├── COMPATIBILITY.md
+│   ├── ANDROID_STORAGE.md
+│   ├── TESTING.md
+│   ├── PRIVACY.md
+│   └── TROUBLESHOOTING.md
+├── assets/
+│   ├── branding/
+│   ├── readme/
+│   └── screenshots/
+├── .github/
+│   └── workflows/
+│       ├── android-ci.yml
+│       ├── website-pages.yml
+│       └── desktop-windows.yml  # optional
+├── README.md
+├── LICENSE
+├── CONTRIBUTING.md
+├── CODE_OF_CONDUCT.md
+├── SECURITY.md
+└── .gitignore
+
+Separate UI from domain logic. Use clear interfaces between importers, the scene model, segmentation tools, rig mapping, texture baking, geometry exporters, and compatibility validation. Avoid a single giant Activity, composable, or manager class.
+
+======================================================================
+8. ARCHITECTURE AND DATA FLOW REQUIREMENTS
+======================================================================
+
+Create a formal architecture document and a Mermaid diagram. At minimum, the architecture should describe these layers:
+
+Presentation layer:
+- Compose screens, navigation, editor panels, viewport controls, dialogs, accessibility, and UI state.
+
+Application/use-case layer:
+- Import model, inspect scene, split mesh, map bones, bake textures, convert geometry, validate export, package output, and record compatibility test.
+
+Domain/core layer:
+- ModelAsset, SceneNode, MeshPart, MaterialAsset, TextureAsset, Bone, RigMapping, SkinProject, ConversionProfile, BedrockGeometry, ExportPackage, ValidationIssue, and CompatibilityResult.
+
+Infrastructure layer:
+- File import/export adapters, JSON/archive handling, 3D rendering, persistence, logging, Android document APIs, and GitHub release metadata.
+
+Conversion pipeline:
+User-selected files
+  -> Import adapter
+  -> Normalized scene
+  -> Scene inspection
+  -> Part segmentation
+  -> Bone mapping / pivots
+  -> Texture baking / UV preparation
+  -> Bedrock geometry conversion
+  -> Schema + asset validation
+  -> Package creation
+  -> Export + installation guide
+
+Compatibility pipeline:
+Selected Minecraft version/platform
+  -> Version normalization
+  -> Official documentation/changelog records
+  -> Known issue records
+  -> Tested device reports
+  -> Route-specific compatibility assessment
+  -> Warning/report shown before export
+
+Define module boundaries and data contracts before connecting the UI. Keep geometry conversion deterministic and independently testable. Persist projects in a versioned format so future app releases can migrate them safely.
+
+======================================================================
+9. TESTING, QUALITY, AND RELEASE ENGINEERING
+======================================================================
+
+Create a test plan and implement the tests that can run in the current environment.
+
+Core unit tests:
+- Coordinate-system and unit conversion.
+- Bounding-box and pivot calculations.
+- Connected-component segmentation.
+- Face-selection split and mesh-boundary handling.
+- Left/right symmetry suggestions.
+- Bone mapping and hierarchy validation.
+- UV transformations and texture-atlas coordinates.
+- Voxel/cuboid conversion and greedy merge correctness.
+- Geometry JSON serialization and schema validation.
+- Manifest/skins/localization JSON generation.
+- Archive integrity and export path safety.
+- Version-string normalization and compatibility status logic.
+
+Integration tests:
+- Import a small GLB, inspect it, split one part, map bones, convert it, validate it, and export a source bundle.
+- Import an OBJ plus MTL/textures and preserve its material/UV associations.
+- Import valid Bedrock geometry JSON and round-trip it without losing supported fields.
+- Export a standard skin pack and verify every referenced file exists.
+- Export an experimental resource pack and validate the generated files against the selected schema.
+- Test malformed inputs, missing textures, duplicate bone names, invalid parent links, transparent textures, and very large models.
+
+Android QA:
+- Test on an actual Android device and an emulator where possible.
+- Test touch gestures, screen rotation, app background/restore, low-memory behavior, import cancellation, export cancellation, and storage picker behavior.
+- Never claim a specific phone, Android release, or Minecraft version is tested unless it was actually tested.
+
+Minecraft validation:
+- Create a test matrix for Bedrock 26.66 and 26.70, plus future versions as they become available.
+- Include Android and Windows where test devices/builds are available.
+- Record model rendering, standard skin import, resource-pack loading, walking/idle animations, held items, armor, cape compatibility, transparency, and multiplayer visibility separately.
+- An internal 3D preview is not evidence of in-game compatibility.
+
+CI/CD:
+- GitHub Actions should run formatting/lint, unit tests, Android debug build, and website build on pushes and pull requests.
+- Build a signed release APK only when signing secrets are properly configured. Never commit signing keys or passwords.
+- If secrets are missing, CI may build an unsigned debug artifact or report that release signing is not configured. Do not fake a signed release.
+- Publish release artifacts only through a deliberate release workflow and use genuine version tags.
+- Deploy the website to GitHub Pages with a working base path.
+- Optional Windows CI should run on a Windows runner and package the actual desktop app.
+
+======================================================================
+10. INITIAL MILESTONES — BUILD IN THIS ORDER
+======================================================================
+
+Milestone 1 — Repository foundation
+- Create the complete project structure, Gradle setup, Android app shell, website shell, README, architecture document, and CI workflows.
+- Confirm clean builds for the targets that can be built in the environment.
+
+Milestone 2 — Android dashboard and import
+- Implement onboarding, local project library, SAF import, file validation, and project persistence.
+- Implement the real 3D viewport and hierarchy/outliner using the selected renderer/import library.
+
+Milestone 3 — Segmentation and rigging
+- Implement connected components, face selection, manual splitting, undo/redo, bone mapping, pivot editing, and a basic pose preview.
+
+Milestone 4 — Texture and geometry conversion
+- Implement material/UV inspection, texture baking/atlas export, cube/voxel conversion, optimization, and versioned Bedrock geometry serialization.
+
+Milestone 5 — Export and compatibility
+- Implement standard skin-pack export first.
+- Implement the experimental resource-pack route only after its schema and installation scope are documented and validated.
+- Add compatibility reports, test matrix, and clear user warnings.
+
+Milestone 6 — Website and GitHub presentation
+- Complete the responsive site, GitHub Pages workflow, README graphics, real screenshots, architecture documentation, and release metadata.
+
+Milestone 7 — Optional Windows target
+- Reuse shared core code and create a genuine Windows package if feasible.
+
+At the end of every milestone, report:
+- Files created or changed.
+- Features that actually work.
+- Tests/builds actually run and their results.
+- Known bugs or incomplete work.
+- Exact next implementation step.
+
+======================================================================
+11. USER EXPERIENCE AND PRODUCT DETAILS
+======================================================================
+
+The app should feel like a real creator tool, not a generic file converter.
+
+Important editor interactions:
+- Tap an object in the viewport or outliner to select it.
+- Drag to orbit; pinch to zoom; use a clear pan gesture or on-screen control.
+- Long-press or use a context menu for rename, isolate, duplicate, hide, or delete.
+- Select a region with a brush/lasso and show a highlighted preview.
+- Tap “Separate” to create a new part only after confirmation.
+- Choose a target bone for each part from a searchable list.
+- Adjust pivots with numeric controls and viewport gizmos.
+- Preview each body part rotating independently before conversion.
+- Keep undo/redo always accessible during editing.
+- Save the project automatically but also provide a clear manual save/export action.
+
+Use a consistent icon set and avoid emoji as the main UI iconography. Add tooltips or short helper text for complex geometry operations. Explain unfamiliar concepts such as pivots, bones, UVs, voxel resolution, and geometry limits in concise, contextual language.
+
+Make error messages specific. Examples:
+- “This OBJ references a texture file that was not selected. Locate the missing texture or continue with a flat-color fallback.”
+- “The selected model is one connected mesh. Select a region with the brush or lasso before choosing Separate.”
+- “The generated model uses a deprecated geometry feature. Choose the supported cube conversion profile instead.”
+- “This package is a custom player resource pack, not a normal Dressing Room skin pack.”
+
+======================================================================
+12. SOURCES AND REFERENCE MATERIALS
+======================================================================
+
+Use these sources as research inputs. Prefer official Microsoft/Mojang documentation and public sample files for technical facts. Community guides/videos can help explain workflows, but they must not override official format restrictions or be treated as proof of current version compatibility.
+
+Primary project/design reference:
+- User's Mozuku GitHub repository: https://github.com/secretoplatatito-wq/Mozuku
+- The user supplied screenshots of the Mozuku README layout. Use them as visual direction for the README and general product presentation.
+
+Minecraft official documentation and sample data:
+- Packaging a Skin Pack: https://learn.microsoft.com/en-us/minecraft/creator/documents/packagingaskinpack?view=minecraft-bedrock-stable
+- Skin Pack JSON reference: https://learn.microsoft.com/en-us/minecraft/creator/reference/content/skinpacksreference/skinpackjsonreference?view=minecraft-bedrock-stable
+- Comprehensive pack contents: https://learn.microsoft.com/en-us/minecraft/creator/documents/comprehensivepackcontents?view=minecraft-bedrock-stable
+- Bedrock geometry v1.26.40 reference: https://learn.microsoft.com/en-us/minecraft/creator/reference/content/visualreference/geometry.v1.26.40?view=minecraft-bedrock-stable
+- Bedrock geometry v1.12.0 reference: https://learn.microsoft.com/en-us/minecraft/creator/reference/content/visualreference/geometry.v1.12.0?view=minecraft-bedrock-stable
+- Mojang official Bedrock sample player entity: https://github.com/Mojang/bedrock-samples/blob/main/resource_pack/entity/player.entity.json
+- Minecraft Bedrock 26.70 official changelog: https://www.minecraft.net/en-us/article/minecraft--bedrock-edition-26-70-changelog
+- Mojang bug report MCPE-244786 (custom player geometry issue, reported for 26.66 Hotfix; unconfirmed at the time checked): https://bugs.mojang.com/browse/MCPE-244786
+
+Community/reference material supplied by the user:
+- 4D skin tutorial: https://youtu.be/gz0juYtNUYo?si=EsWkHRxZUAHWcV-w
+- Additional 4D skin tutorial: https://youtu.be/pmeQYSVM8SY?si=aNdvotGq0bfwjwYv
+- Community discussion: https://www.reddit.com/r/Minecraft/comments/1mgx00g/how_do_i_make_a_4d_skin_for_bedrock_and_put_it_on/
+
+The provided videos may not be accessible to the current environment. If you cannot inspect a video, say so; do not pretend you watched it. If you can access it, analyze the relevant workflow and compare it with current official documentation. Do not copy someone else's app, assets, screenshots, models, or branding.
+
+======================================================================
+13. REQUIRED FIRST RESPONSE AND IMPLEMENTATION BEHAVIOR
+======================================================================
+
+Before coding, briefly summarize the architecture and call out any technical blockers that affect the product. Do not ask the user to repeat details already included in this specification.
+
+Then inspect the available workspace and begin Milestone 1. If the environment supports file creation and builds, create the actual project files and run checks. If the environment is limited to web-app generation, do not pretend that native Android or Windows binaries were compiled; generate the full source project and include reproducible GitHub Actions build workflows instead.
+
+Do not output only a high-level essay. Create actual files.
+Do not make up APIs, library methods, Minecraft formats, release URLs, or compatibility claims. Verify them.
+Do not remove features just because they are difficult without documenting the trade-off and implementing the closest real, testable version.
+Do not create a fake 3D editor using static screenshots. The viewport must load and render actual model files.
+Do not represent automatic part detection as guaranteed. Provide interactive manual selection and splitting as the reliable fallback.
+Do not confuse a standard skin texture pack, a custom player resource pack, an entity add-on, and an unofficial cache replacement technique.
+Do not claim 4D/8D is an official Mojang format.
+Do not claim that an exported model will work in every Bedrock version. Use the Compatibility Center and test results.
+
+Success means MineSkin 4D has a maintainable native Android foundation, a real model-import/editor/conversion pipeline, reliable validation and export behavior, an original Material 3 Expressive interface, a companion GitHub Pages website, and a complete README/architecture document. The Android app must remain the priority; the optional Windows app must be genuine if delivered.
+
+END OF MASTER PROMPT
