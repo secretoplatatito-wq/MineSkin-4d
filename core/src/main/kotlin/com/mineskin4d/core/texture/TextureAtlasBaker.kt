@@ -4,11 +4,14 @@ import com.mineskin4d.core.model.BedrockBoneType
 import com.mineskin4d.core.model.ConversionProfile
 import com.mineskin4d.core.model.FixTarget
 import com.mineskin4d.core.model.MaterialAsset
+import com.mineskin4d.core.model.MeshPart
 import com.mineskin4d.core.model.ModelAsset
 import com.mineskin4d.core.model.TextureAsset
 import com.mineskin4d.core.model.ValidationIssue
 import com.mineskin4d.core.model.ValidationSeverity
 import com.mineskin4d.core.model.Vec2
+import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -334,5 +337,104 @@ object TextureAtlasBaker {
     val mat = model.materials.firstOrNull { it.id == materialId } ?: model.materials.firstOrNull()
     val tex = mat?.textureId?.let { id -> model.textures.firstOrNull { it.id == id } }
     return if (tex != null) sampleTexture(tex, uv.u, uv.v, nearest) else (mat?.baseColorArgb ?: 0xFFD9DFF2.toInt())
+  }
+
+  /**
+   * Attaches [newTexture] to the full skin (all parts), a single [targetPartId], or [targetMaterialId].
+   * Ensures target parts with all-zero UVs receive clean tri-planar/box UVs so the uploaded texture renders properly.
+   */
+  fun applyTextureToModel(
+    model: ModelAsset,
+    newTexture: TextureAsset,
+    targetPartId: String? = null,
+    targetMaterialId: String? = null,
+  ): ModelAsset {
+    val existingIndex = model.textures.indexOfFirst { it.id == newTexture.id }
+    val nextTextures = if (existingIndex >= 0) {
+      model.textures.toMutableList().apply { set(existingIndex, newTexture) }
+    } else {
+      model.textures + newTexture
+    }
+
+    val nextMaterials = model.materials.ifEmpty { listOf(MaterialAsset("mat_default", "Default")) }.toMutableList()
+    var nextParts = model.parts
+
+    when {
+      targetPartId != null -> {
+        val part = model.parts.firstOrNull { it.id == targetPartId } ?: return model
+        val dedicatedMatId = "mat_custom_${UUID.randomUUID().toString().take(6)}"
+        val alphaMode = if (newTexture.hasTransparency) "MASK" else "OPAQUE"
+        nextMaterials += MaterialAsset(
+          id = dedicatedMatId,
+          name = "${part.name}_tex",
+          baseColorArgb = 0xFFFFFFFF.toInt(),
+          textureId = newTexture.id,
+          alphaMode = alphaMode,
+        )
+        nextParts = model.parts.map { p ->
+          if (p.id == targetPartId) ensureNonZeroBoxUvs(p).copy(materialId = dedicatedMatId) else p
+        }
+      }
+      targetMaterialId != null -> {
+        val alphaMode = if (newTexture.hasTransparency) "MASK" else "OPAQUE"
+        val idx = nextMaterials.indexOfFirst { it.id == targetMaterialId }
+        if (idx >= 0) {
+          nextMaterials[idx] = nextMaterials[idx].copy(textureId = newTexture.id, alphaMode = alphaMode)
+        }
+      }
+      else -> {
+        val alphaMode = if (newTexture.hasTransparency) "MASK" else "OPAQUE"
+        for (i in nextMaterials.indices) {
+          nextMaterials[i] = nextMaterials[i].copy(textureId = newTexture.id, alphaMode = alphaMode)
+        }
+        nextParts = model.parts.map { ensureNonZeroBoxUvs(it) }
+      }
+    }
+
+    val updatedReport = model.importReport.copy(
+      materialCount = nextMaterials.size,
+      textureCount = nextTextures.size,
+    )
+    return model.copy(
+      parts = nextParts,
+      materials = nextMaterials,
+      textures = nextTextures,
+      importReport = updatedReport,
+    )
+  }
+
+  /** Flips V texture coordinates (`1 - v`) on [targetPartId] or every part to fix inverted OBJ/Roblox UVs. */
+  fun flipModelUvsV(model: ModelAsset, targetPartId: String? = null): ModelAsset {
+    val updatedParts = model.parts.map { part ->
+      if (targetPartId != null && part.id != targetPartId) return@map part
+      part.copy(
+        vertices = part.vertices.map { v ->
+          v.copy(uv = Vec2(v.uv.u, 1f - v.uv.v))
+        }
+      )
+    }
+    return model.copy(parts = updatedParts)
+  }
+
+  private fun ensureNonZeroBoxUvs(part: MeshPart): MeshPart {
+    if (part.vertices.isEmpty()) return part
+    val hasUvs = part.vertices.any { it.uv.u != 0f || it.uv.v != 0f }
+    if (hasUvs) return part
+    val b = part.bounds
+    val sx = b.size.x.coerceAtLeast(0.001f)
+    val sy = b.size.y.coerceAtLeast(0.001f)
+    val sz = b.size.z.coerceAtLeast(0.001f)
+    val mapped = part.vertices.map { v ->
+      val nx = abs(v.normal.x)
+      val ny = abs(v.normal.y)
+      val nz = abs(v.normal.z)
+      val (u, vv) = when {
+        ny >= nx && ny >= nz -> ((v.position.x - b.min.x) / sx) to ((v.position.z - b.min.z) / sz)
+        nx >= ny && nx >= nz -> ((v.position.z - b.min.z) / sz) to (1f - (v.position.y - b.min.y) / sy)
+        else -> ((v.position.x - b.min.x) / sx) to (1f - (v.position.y - b.min.y) / sy)
+      }
+      v.copy(uv = Vec2(u.coerceIn(0f, 1f), vv.coerceIn(0f, 1f)))
+    }
+    return part.copy(vertices = mapped)
   }
 }

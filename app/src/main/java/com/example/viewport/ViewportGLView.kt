@@ -14,6 +14,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.mineskin4d.core.model.Mat4
 import com.mineskin4d.core.model.MeshPart
 import com.mineskin4d.core.model.ModelAsset
+import com.mineskin4d.core.model.SkinProject
 import com.mineskin4d.core.model.Vec3
 import com.mineskin4d.core.rigging.PosePreviewMode
 import com.mineskin4d.core.rigging.RigEngine
@@ -48,6 +49,9 @@ data class ViewportDisplayOptions(
   val showNormals: Boolean = false,
   val showTextures: Boolean = true,
   val showBones: Boolean = true,
+  val showParticles: Boolean = true,
+  val animationPlaying: Boolean = true,
+  val animationSpeed: Float = 1.0f,
   val orthographic: Boolean = false,
   val poseMode: PosePreviewMode = PosePreviewMode.REST,
   val cutPlanePreview: CutPlane? = null,
@@ -84,6 +88,7 @@ class ViewportController {
 @Composable
 fun MineSkinViewport3D(
   model: ModelAsset?,
+  project: SkinProject? = null,
   selectedPartId: String?,
   selectedTriangles: Set<Int>,
   displayOptions: ViewportDisplayOptions,
@@ -115,6 +120,7 @@ fun MineSkinViewport3D(
       view.toolMode = toolMode
       view.glRenderer.updateScene(
         model = model,
+        project = project,
         selectedPartId = selectedPartId,
         selectedTriangles = selectedTriangles,
         options = displayOptions,
@@ -233,6 +239,7 @@ class MineSkinGLRenderer(
 ) : GLSurfaceView.Renderer {
 
   @Volatile private var sceneModel: ModelAsset? = null
+  @Volatile private var sceneProject: SkinProject? = null
   @Volatile private var selectedPartId: String? = null
   @Volatile private var selectedTriangles: Set<Int> = emptySet()
   @Volatile private var options: ViewportDisplayOptions = ViewportDisplayOptions()
@@ -254,6 +261,7 @@ class MineSkinGLRenderer(
   private val vpMatrix = FloatArray(16)
   private val invVpMatrix = FloatArray(16)
   private val startTimeNs = System.nanoTime()
+  private var pausedAnimTimeSec = 0f
 
   private val glTextureIds = HashMap<String, Int>()
   private var gridBuffer: FloatBuffer? = null
@@ -262,6 +270,7 @@ class MineSkinGLRenderer(
 
   fun updateScene(
     model: ModelAsset?,
+    project: SkinProject? = null,
     selectedPartId: String?,
     selectedTriangles: Set<Int>,
     options: ViewportDisplayOptions,
@@ -270,6 +279,7 @@ class MineSkinGLRenderer(
       texturesDirty = true
     }
     this.sceneModel = model
+    this.sceneProject = project
     this.selectedPartId = selectedPartId
     this.selectedTriangles = selectedTriangles
     this.options = options
@@ -394,9 +404,28 @@ class MineSkinGLRenderer(
     if (options.showAxes) drawAxes(identity)
 
     if (model != null) {
-      val tSec = (System.nanoTime() - startTimeNs) / 1_000_000_000f
+      val elapsedSec = ((System.nanoTime() - startTimeNs) / 1_000_000_000f) * options.animationSpeed
+      val tSec = if (options.animationPlaying) {
+        pausedAnimTimeSec = elapsedSec
+        elapsedSec
+      } else {
+        pausedAnimTimeSec
+      }
+      val proj = sceneProject
       val boneTransforms = if (model.bones.isNotEmpty()) {
-        RigEngine.evaluatePoseTransforms(model.bones, options.poseMode, tSec)
+        if (proj != null) {
+          val projMats = RigEngine.evaluateProjectTransforms(proj, tSec, options.poseMode)
+          if (model.id == proj.model.id) {
+            projMats
+          } else {
+            // Map project bone transforms by bone name when rendering converted preview geometry
+            val byName = proj.model.bones.associate { it.name to projMats[it.id] }
+            val fallback = RigEngine.evaluatePoseTransforms(model.bones, options.poseMode, tSec)
+            model.bones.associate { b -> b.id to (byName[b.name] ?: fallback[b.id] ?: Mat4.identity()) }
+          }
+        } else {
+          RigEngine.evaluatePoseTransforms(model.bones, options.poseMode, tSec)
+        }
       } else emptyMap()
 
       for (part in model.parts) {
@@ -412,6 +441,10 @@ class MineSkinGLRenderer(
 
       if (options.showBones && model.bones.isNotEmpty()) {
         drawBonesOverlay(model, boneTransforms)
+      }
+
+      if (options.showParticles && proj != null && proj.particleAttachments.any { it.enabled }) {
+        drawParticlesOverlay(model, proj, boneTransforms, tSec, identity)
       }
 
       options.cutPlanePreview?.let { cp ->
@@ -577,6 +610,73 @@ class MineSkinGLRenderer(
       drawLines(toFloatBuffer(linePts.toFloatArray()), linePts.size / 8, identity, 0.64f, 0.90f, 0.21f, 0.95f)
     }
     GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+  }
+
+  private fun drawParticlesOverlay(
+    model: ModelAsset,
+    project: SkinProject,
+    boneTransforms: Map<String, Mat4>,
+    tSec: Float,
+    identity: FloatArray,
+  ) {
+    val projBoneById = project.model.bones.associateBy { it.id }
+    val modelBoneByName = model.bones.associateBy { it.name }
+    val mvp = FloatArray(16)
+    Matrix.multiplyMM(mvp, 0, vpMatrix, 0, identity, 0)
+    GLES20.glUniformMatrix4fv(mvpLoc, 1, false, mvp, 0)
+    GLES20.glUniformMatrix4fv(modelLoc, 1, false, identity, 0)
+    GLES20.glUniform1f(useTexLoc, 0f)
+    GLES20.glUniform1f(lightEnabledLoc, 0f)
+
+    for (pa in project.particleAttachments) {
+      if (!pa.enabled) continue
+      val projBone = projBoneById[pa.boneId]
+      val targetBone = model.bones.firstOrNull { it.id == pa.boneId }
+        ?: projBone?.let { modelBoneByName[it.name] }
+        ?: model.bones.firstOrNull()
+      val anchorLocal = (targetBone?.pivot ?: Vec3(0f, 1.0f, 0f)) + pa.offset
+      val bMat = targetBone?.let { boneTransforms[it.id] } ?: Mat4.identity()
+      val emitterPos = bMat.transformPoint(anchorLocal)
+
+      val r = ((pa.colorArgb ushr 16) and 0xFF) / 255f
+      val g = ((pa.colorArgb ushr 8) and 0xFF) / 255f
+      val b = (pa.colorArgb and 0xFF) / 255f
+      val count = pa.ratePerSec.toInt().coerceIn(4, 24)
+      val baseSize = pa.particleSize.coerceIn(0.025f, 0.22f)
+
+      for (i in 0 until count) {
+        val phase = ((tSec * pa.speed.coerceAtLeast(0.15f) + i.toFloat() / count.toFloat()) % 1f + 1f) % 1f
+        val angle = (i * 2.39996f) + phase * 3.2f
+        val radius = 0.04f + phase * 0.28f
+        val px = emitterPos.x + cos(angle) * radius
+        val py = emitterPos.y + phase * (0.35f + pa.speed * 0.35f)
+        val pz = emitterPos.z + sin(angle) * radius
+        val sz = baseSize * (1f - phase * 0.65f)
+        val alpha = (1f - phase).coerceIn(0.1f, 0.95f)
+
+        val triData = floatArrayOf(
+          // 2 intersecting glowing diamond quads (4 triangles)
+          px, py + sz, pz, 0f, 1f, 0f, 0f, 0f,
+          px - sz, py, pz, 0f, 1f, 0f, 0f, 0f,
+          px + sz, py, pz, 0f, 1f, 0f, 0f, 0f,
+
+          px, py - sz, pz, 0f, 1f, 0f, 0f, 0f,
+          px + sz, py, pz, 0f, 1f, 0f, 0f, 0f,
+          px - sz, py, pz, 0f, 1f, 0f, 0f, 0f,
+
+          px, py + sz, pz, 0f, 1f, 0f, 0f, 0f,
+          px, py, pz - sz, 0f, 1f, 0f, 0f, 0f,
+          px, py, pz + sz, 0f, 1f, 0f, 0f, 0f,
+
+          px, py - sz, pz, 0f, 1f, 0f, 0f, 0f,
+          px, py, pz + sz, 0f, 1f, 0f, 0f, 0f,
+          px, py, pz - sz, 0f, 1f, 0f, 0f, 0f,
+        )
+        GLES20.glUniform4f(colorLoc, r, g, b, alpha)
+        bindVertexBuffer(toFloatBuffer(triData), 8)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 12)
+      }
+    }
   }
 
   private fun drawCutPlaneQuad(plane: CutPlane, identity: FloatArray) {

@@ -123,15 +123,15 @@ fun ImportScreen(
             Text("Verified Supported Formats", style = MaterialTheme.typography.titleMedium)
             FormatRow(SourceFormat.GLB.label, "Preferred self-contained meshes, PBR base colors, textures, and skin joints.")
             FormatRow(SourceFormat.GLTF.label, "Select the .gltf along with its .bin and texture PNG/JPG files together.")
-            FormatRow(SourceFormat.OBJ.label, "Multi-select .obj, .mtl, and linked PNG/JPG textures together.")
+            FormatRow(SourceFormat.OBJ.label, "Multi-select .obj + PNG/JPG textures (and optional .mtl) together, or apply textures later inside the Texture tab. Supports 15+ part meshes with auto joint bones.")
             FormatRow(SourceFormat.BEDROCK_GEO.label, "Inspect and round-trip Bedrock 1.12+ / 1.26.40 cube geometries.")
             FormatRow(SourceFormat.BLOCKBENCH.label, "Reads .bbmodel outliner bone groups, cubes, and embedded PNG textures.")
           }
         }
 
         HelperTipCard(
-          title = "Roblox & External Avatar Exports",
-          body = "Export your avatar or character you have permission to use from Roblox Studio / Blender as .glb or .obj + .mtl + .png, then multi-select those files above. MineSkin 4D never asks for Roblox passwords or tokens.",
+          title = "Roblox & Multi-Part Character Exports",
+          body = "Export your avatar or character you have permission to use from Roblox Studio / Blender as .glb or .obj + PNG texture(s), then multi-select them above—or upload your PNG texture directly inside the Studio Texture tab.",
           accent = WarmAmber,
         )
 

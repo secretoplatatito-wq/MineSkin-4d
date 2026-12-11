@@ -26,17 +26,24 @@ import com.mineskin4d.core.importer.GlbGltfImporter
 import com.mineskin4d.core.importer.ImageBytesDecoder
 import com.mineskin4d.core.importer.ObjMtlImporter
 import com.mineskin4d.core.importer.StarterTemplates
+import com.mineskin4d.core.model.AnimationMode
 import com.mineskin4d.core.model.BedrockBoneType
 import com.mineskin4d.core.model.BedrockTestReport
 import com.mineskin4d.core.model.Bone
+import com.mineskin4d.core.model.BoneAnimationTrack
+import com.mineskin4d.core.model.BoneKeyframe
 import com.mineskin4d.core.model.CompatibilityAssessment
 import com.mineskin4d.core.model.ConversionProfile
+import com.mineskin4d.core.model.CustomAnimationClip
 import com.mineskin4d.core.model.ExportFileEntry
 import com.mineskin4d.core.model.ExportPackage
 import com.mineskin4d.core.model.ExportRoute
 import com.mineskin4d.core.model.MeshPart
+import com.mineskin4d.core.model.MinecraftDefaultAnimation
 import com.mineskin4d.core.model.MinecraftPlatform
 import com.mineskin4d.core.model.ModelAsset
+import com.mineskin4d.core.model.ParticleAttachment
+import com.mineskin4d.core.model.ParticlePreset
 import com.mineskin4d.core.model.ProfilePreset
 import com.mineskin4d.core.model.ProjectStatus
 import com.mineskin4d.core.model.SkinProject
@@ -70,6 +77,8 @@ enum class EditorTab(val label: String) {
   OUTLINER("Outliner"),
   SEGMENT("Segment"),
   RIG("Rig"),
+  ANIM("Anim"),
+  PARTICLES("Particles"),
   TEXTURE("Texture"),
   CONVERT("Convert"),
 }
@@ -322,6 +331,11 @@ class MineSkinViewModel(application: Application) : AndroidViewModel(application
           loadedFiles.firstOrNull { it.first.equals(relUri, ignoreCase = true) || it.first.equals(clean, ignoreCase = true) }?.second
         }
 
+        val companionImageFiles = loadedFiles.filter { (name, _) ->
+          val low = name.lowercase()
+          low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".webp")
+        }
+
         _activeTask.value = ActiveTaskProgress("Importing 3D Assets", "Parsing ${primary.first}...", 0.55f)
         val parsed = withContext(Dispatchers.Default) {
           val low = primary.first.lowercase()
@@ -329,11 +343,17 @@ class MineSkinViewModel(application: Application) : AndroidViewModel(application
             low.endsWith(".glb") || low.endsWith(".gltf") ->
               GlbGltfImporter.importBytes(primary.first, primary.second, resolver, androidImageDecoder)
             low.endsWith(".obj") ->
-              ObjMtlImporter.importBytes(primary.first, primary.second, resolver, androidImageDecoder)
+              ObjMtlImporter.importBytes(
+                fileName = primary.first,
+                objBytes = primary.second,
+                resourceResolver = resolver,
+                fallbackImageDecoder = androidImageDecoder,
+                companionTextures = companionImageFiles,
+              )
             low.endsWith(".bbmodel") ->
               BlockbenchImporter.importBytes(primary.first, primary.second)
             low.endsWith(".json") -> {
-              val companionTex = loadedFiles.firstOrNull { it.first.lowercase().endsWith(".png") }?.let { (n, b) ->
+              val companionTex = companionImageFiles.firstOrNull()?.let { (n, b) ->
                 androidImageDecoder.decode(b, n)?.let { d ->
                   TextureAsset("tex_companion", n, d.width, d.height, d.argbPixels, n, d.hasTransparency)
                 }
@@ -621,18 +641,238 @@ class MineSkinViewModel(application: Application) : AndroidViewModel(application
     commitModelEdit(proj.model.copy(bones = bones), ProjectStatus.RIGGED)
   }
 
-  fun addCustomBone(name: String, targetType: BedrockBoneType = BedrockBoneType.ACCESSORY) {
+  fun addCustomBone(name: String, targetType: BedrockBoneType = BedrockBoneType.ACCESSORY, explicitParentId: String? = null) {
     val proj = _currentProject.value ?: return
-    val clean = name.trim().ifBlank { "accessory_${proj.model.bones.size}" }
-    val parentId = proj.model.bones.firstOrNull { it.targetBedrockBone == BedrockBoneType.BODY }?.id
-    val newBone = Bone(
-      id = "bone_${UUID.randomUUID().toString().take(8)}",
-      name = clean,
-      parentId = parentId,
-      pivot = Vec3(0f, 1.2f, 0f),
-      targetBedrockBone = targetType,
+    val clean = name.trim().ifBlank { "${targetType.id}_${proj.model.bones.size}" }
+    val activePart = proj.model.parts.firstOrNull { it.id == _selectedPartId.value }
+    val newBone = if (activePart != null) {
+      RigEngine.createChildBoneForPart(
+        existingBones = proj.model.bones,
+        part = activePart,
+        boneType = targetType,
+        preferredName = clean,
+        explicitParentId = explicitParentId,
+      )
+    } else {
+      val parentId = explicitParentId
+        ?: targetType.defaultParent?.let { pBedrock ->
+          proj.model.bones.firstOrNull { it.targetBedrockBone.id == pBedrock }?.id
+        }
+        ?: proj.model.bones.firstOrNull { it.targetBedrockBone == BedrockBoneType.BODY }?.id
+      Bone(
+        id = "bone_${UUID.randomUUID().toString().take(8)}",
+        name = clean,
+        parentId = parentId,
+        pivot = Vec3(0f, 1.2f, 0f),
+        targetBedrockBone = targetType,
+      )
+    }
+    val nextParts = if (activePart != null) {
+      proj.model.parts.map { if (it.id == activePart.id) it.copy(assignedBoneId = newBone.id) else it }
+    } else proj.model.parts
+    commitModelEdit(proj.model.copy(bones = proj.model.bones + newBone, parts = nextParts), ProjectStatus.RIGGED)
+    _bannerMessage.value = "Created joint bone '${newBone.name}' (${targetType.displayName})."
+    soundEngine.play(SoundCue.SPLIT_APPLIED, preferences.value)
+  }
+
+  fun snapBonePivotToPart(boneId: String, partId: String?) {
+    val proj = _currentProject.value ?: return
+    val bone = proj.model.bones.firstOrNull { it.id == boneId } ?: return
+    val part = (partId?.let { id -> proj.model.parts.firstOrNull { it.id == id } }
+      ?: proj.model.parts.firstOrNull { it.assignedBoneId == boneId })
+      ?: return
+    val smartPivot = RigEngine.computeSmartPivotForPart(part, bone.targetBedrockBone)
+    updateBone(boneId) { it.copy(pivot = smartPivot) }
+    _bannerMessage.value = "Snapped '${bone.name}' joint pivot to '${part.name}'."
+  }
+
+  fun deleteBone(boneId: String) {
+    val proj = _currentProject.value ?: return
+    val target = proj.model.bones.firstOrNull { it.id == boneId } ?: return
+    if (proj.model.bones.size <= 1) return
+    val fallbackParent = target.parentId
+    val fallbackAssign = target.parentId
+      ?: proj.model.bones.firstOrNull { it.id != boneId && it.targetBedrockBone == BedrockBoneType.BODY }?.id
+      ?: proj.model.bones.firstOrNull { it.id != boneId }?.id
+    val nextBones = proj.model.bones
+      .filterNot { it.id == boneId }
+      .map { if (it.parentId == boneId) it.copy(parentId = fallbackParent) else it }
+    val nextParts = proj.model.parts.map {
+      if (it.assignedBoneId == boneId) it.copy(assignedBoneId = fallbackAssign) else it
+    }
+    commitModelEdit(proj.model.copy(bones = nextBones, parts = nextParts), ProjectStatus.RIGGED)
+  }
+
+  // --- Direct Texture Upload & UV Tools ---
+
+  fun applyTextureFromUri(
+    uri: Uri,
+    targetPartId: String? = null,
+    targetMaterialId: String? = null,
+  ) {
+    val proj = _currentProject.value ?: return
+    viewModelScope.launch {
+      try {
+        val ctx = getApplication<Application>()
+        val tex = withContext(Dispatchers.IO) {
+          val fileName = queryDisplayName(ctx, uri) ?: "skin_texture.png"
+          val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Could not read selected image file.")
+          val decoded = androidImageDecoder.decode(bytes, fileName)
+            ?: throw IllegalArgumentException("Unsupported image format for '$fileName'. Use PNG, JPG, or WebP.")
+          TextureAsset(
+            id = "tex_user_${UUID.randomUUID().toString().take(8)}",
+            name = fileName,
+            width = decoded.width,
+            height = decoded.height,
+            argbPixels = decoded.argbPixels,
+            sourceRelativePath = fileName,
+            hasTransparency = decoded.hasTransparency,
+          )
+        }
+        val nextModel = TextureAtlasBaker.applyTextureToModel(
+          model = proj.model,
+          newTexture = tex,
+          targetPartId = targetPartId,
+          targetMaterialId = targetMaterialId,
+        )
+        commitModelEdit(nextModel)
+        val scopeDesc = when {
+          targetPartId != null -> "selected part"
+          targetMaterialId != null -> "material"
+          else -> "entire skin"
+        }
+        _bannerMessage.value = "Applied '${tex.name}' (${tex.width}x${tex.height}) to $scopeDesc."
+        soundEngine.play(SoundCue.IMPORT_COMPLETE, preferences.value)
+      } catch (e: Exception) {
+        _bannerMessage.value = "Texture upload failed: ${e.message}"
+        soundEngine.play(SoundCue.WARNING_ERROR, preferences.value)
+      }
+    }
+  }
+
+  fun flipUvsVertical(targetPartId: String? = null) {
+    val proj = _currentProject.value ?: return
+    val nextModel = TextureAtlasBaker.flipModelUvsV(proj.model, targetPartId)
+    commitModelEdit(nextModel)
+    _bannerMessage.value = if (targetPartId != null) "Flipped V UVs on selected part." else "Flipped V UVs on all parts."
+  }
+
+  // --- Animation & Custom Particle Emitters ---
+
+  private fun updateProjectMeta(transform: (SkinProject) -> SkinProject) {
+    val proj = _currentProject.value ?: return
+    val updated = transform(proj).copy(updatedAtEpochMs = System.currentTimeMillis())
+    _currentProject.value = updated
+    viewModelScope.launch { projectRepo.saveProject(updated) }
+  }
+
+  fun setAnimationMode(mode: AnimationMode) {
+    val proj = _currentProject.value ?: return
+    if (mode == AnimationMode.CUSTOM && proj.customAnimations.isEmpty()) {
+      val autoClip = RigEngine.autoGenerateCustomAnimationClip(proj.model.bones)
+      updateProjectMeta {
+        it.copy(
+          animationMode = mode,
+          customAnimations = listOf(autoClip),
+          activeCustomAnimationId = autoClip.id,
+        )
+      }
+      _bannerMessage.value = "Created custom animation with ${autoClip.tracks.size} bone track(s)."
+    } else {
+      updateProjectMeta { it.copy(animationMode = mode) }
+    }
+  }
+
+  fun setDefaultMinecraftAnim(anim: MinecraftDefaultAnimation) {
+    updateProjectMeta { it.copy(animationMode = AnimationMode.MINECRAFT_DEFAULT, defaultMinecraftAnim = anim) }
+  }
+
+  fun autoPopulateCustomClip() {
+    val proj = _currentProject.value ?: return
+    val clip = RigEngine.autoGenerateCustomAnimationClip(proj.model.bones, "Auto Motion (${proj.model.bones.size} bones)")
+    updateProjectMeta {
+      val existing = it.customAnimations.filterNot { c -> c.id == it.activeCustomAnimationId }
+      it.copy(
+        animationMode = AnimationMode.CUSTOM,
+        customAnimations = existing + clip,
+        activeCustomAnimationId = clip.id,
+      )
+    }
+    _bannerMessage.value = "Auto-rigged motion for ${clip.tracks.size} bones (wings/wheels/sword/spikes)."
+    soundEngine.play(SoundCue.SPLIT_APPLIED, preferences.value)
+  }
+
+  fun upsertBoneAnimationTrack(track: BoneAnimationTrack) {
+    val proj = _currentProject.value ?: return
+    val activeId = proj.activeCustomAnimationId
+    val existingClip = proj.customAnimations.firstOrNull { it.id == activeId } ?: proj.customAnimations.firstOrNull()
+    if (existingClip == null) {
+      val clip = CustomAnimationClip(
+        id = "anim_${UUID.randomUUID().toString().take(8)}",
+        name = "Custom Clip 1",
+        tracks = listOf(track),
+      )
+      updateProjectMeta {
+        it.copy(
+          animationMode = AnimationMode.CUSTOM,
+          customAnimations = listOf(clip),
+          activeCustomAnimationId = clip.id,
+        )
+      }
+    } else {
+      val nextTracks = existingClip.tracks.filterNot { it.boneId == track.boneId } + track
+      val updatedClip = existingClip.copy(tracks = nextTracks)
+      updateProjectMeta {
+        it.copy(
+          animationMode = AnimationMode.CUSTOM,
+          customAnimations = it.customAnimations.map { c -> if (c.id == updatedClip.id) updatedClip else c },
+          activeCustomAnimationId = updatedClip.id,
+        )
+      }
+    }
+  }
+
+  fun addBoneKeyframe(boneId: String, timeSec: Float, rotationDeg: Vec3) {
+    val proj = _currentProject.value ?: return
+    val existingClip = proj.customAnimations.firstOrNull { it.id == proj.activeCustomAnimationId }
+      ?: proj.customAnimations.firstOrNull()
+    val oldTrack = existingClip?.tracks?.firstOrNull { it.boneId == boneId }
+      ?: BoneAnimationTrack(boneId = boneId)
+    val nextKfs = (oldTrack.keyframes.filterNot { kotlin.math.abs(it.timeSec - timeSec) < 0.05f } +
+      BoneKeyframe(timeSec = timeSec.coerceIn(0f, 4f), rotationDeg = rotationDeg))
+      .sortedBy { it.timeSec }
+    upsertBoneAnimationTrack(oldTrack.copy(keyframes = nextKfs))
+    _bannerMessage.value = "Recorded keyframe at ${"%.2f".format(timeSec)}s."
+  }
+
+  fun addParticleAttachment(boneId: String, preset: ParticlePreset, customName: String = "") {
+    val proj = _currentProject.value ?: return
+    val bone = proj.model.bones.firstOrNull { it.id == boneId } ?: proj.model.bones.firstOrNull() ?: return
+    val attachment = ParticleAttachment(
+      id = "pt_${UUID.randomUUID().toString().take(8)}",
+      name = customName.trim().ifBlank { "${preset.label} (${bone.name})" },
+      boneId = bone.id,
+      preset = preset,
+      particleIdentifier = if (preset.isCustomJson) "mineskin:fx_${UUID.randomUUID().toString().take(6)}" else preset.bedrockId,
+      isCustomJson = preset.isCustomJson,
+      colorArgb = preset.defaultColorArgb,
     )
-    commitModelEdit(proj.model.copy(bones = proj.model.bones + newBone), ProjectStatus.RIGGED)
+    updateProjectMeta { it.copy(particleAttachments = it.particleAttachments + attachment) }
+    _bannerMessage.value = "Attached ${attachment.name} to '${bone.name}'."
+    soundEngine.play(SoundCue.IMPORT_COMPLETE, preferences.value)
+  }
+
+  fun updateParticleAttachment(id: String, transform: (ParticleAttachment) -> ParticleAttachment) {
+    updateProjectMeta { proj ->
+      proj.copy(particleAttachments = proj.particleAttachments.map { if (it.id == id) transform(it) else it })
+    }
+  }
+
+  fun removeParticleAttachment(id: String) {
+    updateProjectMeta { proj ->
+      proj.copy(particleAttachments = proj.particleAttachments.filterNot { it.id == id })
+    }
   }
 
   // --- Conversion & Texture Baking ---

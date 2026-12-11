@@ -10,7 +10,7 @@ import com.mineskin4d.core.texture.PngCodec
 import java.util.Base64
 
 object ProjectSerializer {
-  const val CURRENT_SCHEMA_VERSION = 1
+  const val CURRENT_SCHEMA_VERSION = 2
 
   fun toJson(project: SkinProject): String {
     val partsJson = project.model.parts.map { p ->
@@ -73,6 +73,51 @@ object ProjectSerializer {
       )
     }
 
+    val customAnimsJson = project.customAnimations.map { clip ->
+      val tracksJson = clip.tracks.map { t ->
+        val kfsJson = t.keyframes.map { kf ->
+          jsonObjectOf(
+            "timeSec" to kf.timeSec,
+            "rotationDeg" to jsonArrayOf(kf.rotationDeg.x, kf.rotationDeg.y, kf.rotationDeg.z),
+            "positionOffset" to jsonArrayOf(kf.positionOffset.x, kf.positionOffset.y, kf.positionOffset.z),
+          )
+        }
+        jsonObjectOf(
+          "boneId" to t.boneId,
+          "preset" to t.preset.name,
+          "axis" to t.axis.name,
+          "speed" to t.speed,
+          "amplitudeDeg" to t.amplitudeDeg,
+          "phaseOffsetDeg" to t.phaseOffsetDeg,
+          "keyframes" to kfsJson,
+        )
+      }
+      jsonObjectOf(
+        "id" to clip.id,
+        "name" to clip.name,
+        "loop" to clip.loop,
+        "lengthSec" to clip.lengthSec,
+        "tracks" to tracksJson,
+      )
+    }
+
+    val particlesJson = project.particleAttachments.map { pa ->
+      jsonObjectOf(
+        "id" to pa.id,
+        "name" to pa.name,
+        "boneId" to pa.boneId,
+        "preset" to pa.preset.name,
+        "particleIdentifier" to pa.particleIdentifier,
+        "isCustomJson" to pa.isCustomJson,
+        "offset" to jsonArrayOf(pa.offset.x, pa.offset.y, pa.offset.z),
+        "colorArgb" to pa.colorArgb,
+        "ratePerSec" to pa.ratePerSec,
+        "particleSize" to pa.particleSize,
+        "speed" to pa.speed,
+        "enabled" to pa.enabled,
+      )
+    }
+
     val profile = project.conversionProfile
     val root = jsonObjectOf(
       "schemaVersion" to CURRENT_SCHEMA_VERSION,
@@ -84,6 +129,11 @@ object ProjectSerializer {
       "archived" to project.archived,
       "slimModel" to project.slimModel,
       "includeSourceInBundle" to project.includeSourceInBundle,
+      "animationMode" to project.animationMode.name,
+      "defaultMinecraftAnim" to project.defaultMinecraftAnim.name,
+      "activeCustomAnimationId" to project.activeCustomAnimationId,
+      "customAnimations" to customAnimsJson,
+      "particleAttachments" to particlesJson,
       "conversionProfile" to jsonObjectOf(
         "preset" to profile.preset.name,
         "voxelResolutionPerUnit" to profile.voxelResolutionPerUnit,
@@ -93,6 +143,7 @@ object ProjectSerializer {
         "targetGeometryFormatVersion" to profile.targetGeometryFormatVersion,
         "pixelArtNearestFilter" to profile.pixelArtNearestFilter,
         "useFlatColorFallbackWhenMissingTexture" to profile.useFlatColorFallbackWhenMissingTexture,
+        "preserveSourceTextureDetails" to profile.preserveSourceTextureDetails,
         "unitScaleToBedrockPixels" to profile.unitScaleToBedrockPixels,
       ),
       "model" to jsonObjectOf(
@@ -136,6 +187,7 @@ object ProjectSerializer {
       targetGeometryFormatVersion = profObj?.optString("targetGeometryFormatVersion") ?: "1.12.0",
       pixelArtNearestFilter = profObj?.optBool("pixelArtNearestFilter") ?: true,
       useFlatColorFallbackWhenMissingTexture = profObj?.optBool("useFlatColorFallbackWhenMissingTexture") ?: true,
+      preserveSourceTextureDetails = profObj?.optBool("preserveSourceTextureDetails") ?: true,
       unitScaleToBedrockPixels = profObj?.optDouble("unitScaleToBedrockPixels")?.toFloat() ?: 16f,
     )
 
@@ -247,6 +299,68 @@ object ProjectSerializer {
       ),
     )
 
+    val animMode = root.optString("animationMode")
+      ?.let { runCatching { AnimationMode.valueOf(it) }.getOrNull() }
+      ?: AnimationMode.MINECRAFT_DEFAULT
+    val defaultMcAnim = root.optString("defaultMinecraftAnim")
+      ?.let { runCatching { MinecraftDefaultAnimation.valueOf(it) }.getOrNull() }
+      ?: MinecraftDefaultAnimation.IDLE
+    val activeAnimId = root.optString("activeCustomAnimationId")
+
+    val customAnims = root.optArray("customAnimations")?.items.orEmpty().mapNotNull { cVal ->
+      val cObj = cVal as? JsonObject ?: return@mapNotNull null
+      val tracks = cObj.optArray("tracks")?.items.orEmpty().mapNotNull { tVal ->
+        val tObj = tVal as? JsonObject ?: return@mapNotNull null
+        val kfs = tObj.optArray("keyframes")?.items.orEmpty().mapNotNull { kVal ->
+          val kObj = kVal as? JsonObject ?: return@mapNotNull null
+          val rot = kObj.optArray("rotationDeg")?.items
+          val pos = kObj.optArray("positionOffset")?.items
+          BoneKeyframe(
+            timeSec = kObj.optDouble("timeSec")?.toFloat() ?: 0f,
+            rotationDeg = Vec3(num(rot?.getOrNull(0)), num(rot?.getOrNull(1)), num(rot?.getOrNull(2))),
+            positionOffset = Vec3(num(pos?.getOrNull(0)), num(pos?.getOrNull(1)), num(pos?.getOrNull(2))),
+          )
+        }
+        BoneAnimationTrack(
+          boneId = tObj.optString("boneId") ?: return@mapNotNull null,
+          preset = tObj.optString("preset")?.let { runCatching { MotionPreset.valueOf(it) }.getOrNull() } ?: MotionPreset.STATIC,
+          axis = tObj.optString("axis")?.let { runCatching { Axis3D.valueOf(it) }.getOrNull() } ?: Axis3D.X,
+          speed = tObj.optDouble("speed")?.toFloat() ?: 1f,
+          amplitudeDeg = tObj.optDouble("amplitudeDeg")?.toFloat() ?: 28f,
+          phaseOffsetDeg = tObj.optDouble("phaseOffsetDeg")?.toFloat() ?: 0f,
+          keyframes = kfs,
+        )
+      }
+      CustomAnimationClip(
+        id = cObj.optString("id") ?: return@mapNotNull null,
+        name = cObj.optString("name") ?: "Custom Clip",
+        loop = cObj.optBool("loop") ?: true,
+        lengthSec = cObj.optDouble("lengthSec")?.toFloat() ?: 2.0f,
+        tracks = tracks,
+      )
+    }
+
+    val particles = root.optArray("particleAttachments")?.items.orEmpty().mapNotNull { pVal ->
+      val pObj = pVal as? JsonObject ?: return@mapNotNull null
+      val off = pObj.optArray("offset")?.items
+      val preset = pObj.optString("preset")?.let { runCatching { ParticlePreset.valueOf(it) }.getOrNull() }
+        ?: ParticlePreset.CUSTOM_SPARKLE
+      ParticleAttachment(
+        id = pObj.optString("id") ?: return@mapNotNull null,
+        name = pObj.optString("name") ?: preset.label,
+        boneId = pObj.optString("boneId") ?: "bone_body",
+        preset = preset,
+        particleIdentifier = pObj.optString("particleIdentifier") ?: preset.bedrockId,
+        isCustomJson = pObj.optBool("isCustomJson") ?: preset.isCustomJson,
+        offset = Vec3(num(off?.getOrNull(0)), num(off?.getOrNull(1)), num(off?.getOrNull(2))),
+        colorArgb = pObj.optDouble("colorArgb")?.toInt() ?: preset.defaultColorArgb,
+        ratePerSec = pObj.optDouble("ratePerSec")?.toFloat() ?: 14f,
+        particleSize = pObj.optDouble("particleSize")?.toFloat() ?: 0.08f,
+        speed = pObj.optDouble("speed")?.toFloat() ?: 0.65f,
+        enabled = pObj.optBool("enabled") ?: true,
+      )
+    }
+
     return SkinProject(
       schemaVersion = schemaVersion,
       id = id,
@@ -259,6 +373,11 @@ object ProjectSerializer {
       includeSourceInBundle = includeSource,
       model = model,
       conversionProfile = profile,
+      animationMode = animMode,
+      defaultMinecraftAnim = defaultMcAnim,
+      customAnimations = customAnims,
+      activeCustomAnimationId = activeAnimId,
+      particleAttachments = particles,
     )
   }
 

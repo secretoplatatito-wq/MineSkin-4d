@@ -303,6 +303,213 @@ class CorePipelineTest {
     assertNotNull(decoded)
   }
 
+  @Test
+  fun `obj importer auto-links companion png without mtl and handles mtl option flags`() {
+    val companionPng = PngCodec.encodeRgba(
+      4,
+      4,
+      IntArray(16) { idx -> if (idx % 2 == 0) 0xFFFFD500.toInt() else 0xFF222233.toInt() },
+    )
+    val objNoMtl = """
+      o RobloxAvatar
+      v -0.3 0 0
+      v 0.3 0 0
+      v 0.3 0.6 0
+      v -0.3 0.6 0
+      f 1 2 3 4
+    """.trimIndent().toByteArray()
+
+    val importedNoMtl = ObjMtlImporter.importBytes(
+      fileName = "avatar.obj",
+      objBytes = objNoMtl,
+      companionTextures = listOf("avatarTex.png" to companionPng),
+    )
+    assertEquals(1, importedNoMtl.textures.size)
+    assertNotNull(importedNoMtl.materials.first().textureId)
+
+    val objWithMtlFlags = """
+      mtllib "fancy.mtl"
+      o Part1
+      usemtl BodyMat
+      v 0 0 0
+      v 1 0 0
+      v 1 1 0
+      vt 0 0
+      vt 1 0
+      vt 1 1
+      f 1/1 2/2 3/3
+    """.trimIndent().toByteArray()
+    val mtlWithFlags = """
+      newmtl BodyMat
+      Kd 1 1 1
+      map_Kd -s 1 1 1 -o 0 0 0 "sheet_tex.png"
+    """.trimIndent().toByteArray()
+    val importedFlags = ObjMtlImporter.importBytes(
+      fileName = "flagged.obj",
+      objBytes = objWithMtlFlags,
+      resourceResolver = ExternalResourceResolver { name ->
+        when (name) {
+          "fancy.mtl" -> mtlWithFlags
+          "sheet_tex.png" -> companionPng
+          else -> null
+        }
+      },
+    )
+    assertEquals(1, importedFlags.textures.size)
+    assertEquals("sheet_tex.png", importedFlags.textures.first().name)
+  }
+
+  @Test
+  fun `texture atlas baker applies direct texture to zero-uv part and flips v uvs`() {
+    val obj = """
+      o SwordBlade
+      v 0 0 0
+      v 0.2 0 0
+      v 0.2 1.0 0
+      v 0 1.0 0
+      f 1 2 3 4
+    """.trimIndent().toByteArray()
+    val model = ObjMtlImporter.importBytes("sword.obj", obj)
+    val tex = com.mineskin4d.core.model.TextureAsset(
+      id = "tex_sword",
+      name = "sword_paint.png",
+      width = 4,
+      height = 4,
+      argbPixels = IntArray(16) { 0xFF38BDF8.toInt() },
+    )
+    val textured = TextureAtlasBaker.applyTextureToModel(
+      model = model,
+      newTexture = tex,
+      targetPartId = model.parts.first().id,
+    )
+    assertEquals(1, textured.textures.size)
+    assertTrue(textured.parts.first().vertices.any { it.uv.u != 0f || it.uv.v != 0f })
+
+    val vBefore = textured.parts.first().vertices.first().uv.v
+    val flipped = TextureAtlasBaker.flipModelUvsV(textured, textured.parts.first().id)
+    val vAfter = flipped.parts.first().vertices.first().uv.v
+    assertEquals(1f - vBefore, vAfter, 0.0001f)
+  }
+
+  @Test
+  fun `16-part obj with wings wheels spikes sword auto-rigs child bones animates and exports route b particles`() {
+    val sb = StringBuilder()
+    var vBase = 1
+    fun addBoxObj(name: String, cx: Float, cy: Float, cz: Float) {
+      sb.appendLine("o $name")
+      sb.appendLine("v ${cx - 0.15f} ${cy - 0.15f} ${cz - 0.15f}")
+      sb.appendLine("v ${cx + 0.15f} ${cy - 0.15f} ${cz - 0.15f}")
+      sb.appendLine("v ${cx + 0.15f} ${cy + 0.15f} ${cz - 0.15f}")
+      sb.appendLine("v ${cx - 0.15f} ${cy + 0.15f} ${cz - 0.15f}")
+      sb.appendLine("v ${cx - 0.15f} ${cy - 0.15f} ${cz + 0.15f}")
+      sb.appendLine("v ${cx + 0.15f} ${cy - 0.15f} ${cz + 0.15f}")
+      sb.appendLine("v ${cx + 0.15f} ${cy + 0.15f} ${cz + 0.15f}")
+      sb.appendLine("v ${cx - 0.15f} ${cy + 0.15f} ${cz + 0.15f}")
+      sb.appendLine("vt 0 0")
+      sb.appendLine("vt 1 0")
+      sb.appendLine("vt 1 1")
+      sb.appendLine("vt 0 1")
+      val b = vBase
+      sb.appendLine("f $b/1 ${b + 1}/2 ${b + 2}/3 ${b + 3}/4")
+      sb.appendLine("f ${b + 4}/1 ${b + 5}/2 ${b + 6}/3 ${b + 7}/4")
+      sb.appendLine("f $b/1 ${b + 1}/2 ${b + 5}/3 ${b + 4}/4")
+      sb.appendLine("f ${b + 2}/1 ${b + 3}/2 ${b + 7}/3 ${b + 6}/4")
+      vBase += 8
+    }
+
+    val partSpecs = listOf(
+      "Head" to Vec3(0f, 1.6f, 0f),
+      "Torso" to Vec3(0f, 1.1f, 0f),
+      "LeftArm" to Vec3(0.38f, 1.1f, 0f),
+      "RightArm" to Vec3(-0.38f, 1.1f, 0f),
+      "LeftLeg" to Vec3(0.16f, 0.35f, 0f),
+      "RightLeg" to Vec3(-0.16f, 0.35f, 0f),
+      "Wing_Left" to Vec3(0.45f, 1.25f, -0.25f),
+      "Wing_Right" to Vec3(-0.45f, 1.25f, -0.25f),
+      "Wheel_BackL" to Vec3(0.35f, 0.2f, -0.25f),
+      "Wheel_BackR" to Vec3(-0.35f, 0.2f, -0.25f),
+      "Shoulder_Spike_L" to Vec3(0.42f, 1.45f, 0f),
+      "Shoulder_Spike_R" to Vec3(-0.42f, 1.45f, 0f),
+      "Crystal_Sword" to Vec3(-0.45f, 0.9f, 0.35f),
+      "Energy_Shield" to Vec3(0.45f, 1.0f, 0.3f),
+      "Dragon_Tail" to Vec3(0f, 0.75f, -0.35f),
+      "Halo_Spike_Top" to Vec3(0f, 1.85f, 0f),
+    )
+    partSpecs.forEach { (n, p) -> addBoxObj(n, p.x, p.y, p.z) }
+
+    val texPng = PngCodec.encodeRgba(
+      8,
+      8,
+      IntArray(64) { idx -> if (idx % 3 == 0) 0xFFE056FD.toInt() else 0xFF38BDF8.toInt() },
+    )
+    val imported = ObjMtlImporter.importBytes(
+      fileName = "mecha_knight.obj",
+      objBytes = sb.toString().toByteArray(),
+      companionTextures = listOf("mecha.png" to texPng),
+    )
+    assertEquals(16, imported.parts.size)
+
+    val (rigged, _) = RigEngine.autoGuidedRig(imported, autoCreatePartBones = true)
+    assertTrue(rigged.bones.size >= 12)
+    assertTrue(rigged.bones.any { it.targetBedrockBone == BedrockBoneType.WING_LEFT })
+    assertTrue(rigged.bones.any { it.targetBedrockBone == BedrockBoneType.WING_RIGHT })
+    assertTrue(rigged.bones.any { it.targetBedrockBone == BedrockBoneType.WHEEL })
+    assertTrue(rigged.bones.any { it.targetBedrockBone == BedrockBoneType.SWORD })
+    assertTrue(rigged.bones.any { it.targetBedrockBone == BedrockBoneType.SPIKE })
+
+    val clip = RigEngine.autoGenerateCustomAnimationClip(rigged.bones)
+    assertTrue(clip.tracks.size >= 5)
+
+    val swordBone = rigged.bones.first { it.targetBedrockBone == BedrockBoneType.SWORD }
+    val particle = com.mineskin4d.core.model.ParticleAttachment(
+      id = "pt1",
+      name = "Blade Spark",
+      boneId = swordBone.id,
+      preset = com.mineskin4d.core.model.ParticlePreset.CUSTOM_SPARKLE,
+    )
+
+    val profile = ConversionProfile.forPreset(ProfilePreset.ENHANCED_4D).copy(preserveSourceTextureDetails = true)
+    val conv = BedrockConverter.convert(rigged, profile)
+    assertTrue(conv.geometry.totalCubes > 0)
+    assertTrue(conv.bakedTexture.argbPixels.any { ((it ushr 24) and 0xFF) == 255 && it != 0xFF0B0C12.toInt() })
+
+    val proj = SkinProject(
+      id = "mecha-1",
+      name = "Mecha Knight",
+      createdAtEpochMs = 1L,
+      updatedAtEpochMs = 2L,
+      model = rigged,
+      conversionProfile = profile,
+      convertedGeometry = conv.geometry,
+      bakedAtlasTexture = conv.bakedTexture,
+      conversionReport = conv.report,
+      animationMode = com.mineskin4d.core.model.AnimationMode.CUSTOM,
+      customAnimations = listOf(clip),
+      activeCustomAnimationId = clip.id,
+      particleAttachments = listOf(particle),
+    )
+
+    val customTransforms = RigEngine.evaluateProjectTransforms(proj, 0.5f, PosePreviewMode.REST)
+    assertEquals(rigged.bones.size, customTransforms.size)
+
+    val restored = ProjectSerializer.fromJson(ProjectSerializer.toJson(proj))
+    assertEquals(com.mineskin4d.core.model.AnimationMode.CUSTOM, restored.animationMode)
+    assertEquals(1, restored.customAnimations.size)
+    assertEquals(1, restored.particleAttachments.size)
+
+    val expPkg = BedrockPackExporter.buildExportPackage(proj, ExportRoute.EXPERIMENTAL_PLAYER_RESOURCE_PACK)
+    assertTrue(expPkg.files.any { it.relativePath == "animations/player.mineskin.animation.json" })
+    assertTrue(expPkg.files.any { it.relativePath == "animations/player.mineskin_particles.animation.json" })
+    assertTrue(expPkg.files.any { it.relativePath.startsWith("particles/") && it.relativePath.endsWith(".particle.json") })
+
+    val issues = PackageValidator.validateProjectAndPackage(proj, expPkg)
+    assertFalse(issues.any { it.severity == ValidationSeverity.ERROR })
+
+    val stdPkg = BedrockPackExporter.buildExportPackage(proj, ExportRoute.STANDARD_SKIN_PACK)
+    val stdIssues = PackageValidator.validateProjectAndPackage(proj, stdPkg)
+    assertTrue(stdIssues.any { it.severity == ValidationSeverity.WARNING && "Standard Skin Pack" in it.title })
+  }
+
   private fun buildMinimalTriangleGlb(): ByteArray {
     // 3 vertices * 12 bytes = 36 bytes, 3 uint16 indices = 6 bytes + 2 pad = 8 bytes => 44 bytes bin
     val bin = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)

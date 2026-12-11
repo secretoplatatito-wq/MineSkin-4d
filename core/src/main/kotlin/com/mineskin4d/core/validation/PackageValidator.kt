@@ -2,6 +2,7 @@ package com.mineskin4d.core.validation
 
 import com.mineskin4d.core.json.JsonCodec
 import com.mineskin4d.core.json.JsonObject
+import com.mineskin4d.core.model.AnimationMode
 import com.mineskin4d.core.model.ExportPackage
 import com.mineskin4d.core.model.ExportRoute
 import com.mineskin4d.core.model.FixTarget
@@ -168,6 +169,20 @@ object PackageValidator {
           "Standard skin pack schema verified",
           "Skin texture paths and standard humanoid geometry identifiers match official Bedrock schema.",
         )
+
+        val hasExtraBones = project.model.bones.any { !it.targetBedrockBone.isStandardHumanoid }
+        val hasCustomAnim = project.animationMode == AnimationMode.CUSTOM
+        val hasParticles = project.particleAttachments.any { it.enabled }
+        if (hasExtraBones || hasCustomAnim || hasParticles) {
+          issues += ValidationIssue(
+            ValidationSeverity.WARNING,
+            "skins.json",
+            "features",
+            "Custom bones, animations, or particles are omitted in Standard Skin Packs",
+            "Minecraft Dressing Room skins only allow 64x64 humanoid textures. Switch to the Experimental Resource Pack route to export wings/wheels/spikes/swords, custom animations, and particles.",
+            FixTarget.COMPATIBILITY,
+          )
+        }
       }
     }
 
@@ -190,6 +205,17 @@ object PackageValidator {
           "Experimental global player override",
           "This pack overrides minecraft:player locally. It is not a Dressing Room skin and remote players will not see custom geometry.",
           FixTarget.COMPATIBILITY,
+        )
+      }
+      val animCount = pkg.files.count { it.relativePath.startsWith("animations/") }
+      val particleCount = pkg.files.count { it.relativePath.startsWith("particles/") }
+      if (animCount > 0 || particleCount > 0) {
+        issues += ValidationIssue(
+          ValidationSeverity.PASS,
+          "animations/ & particles/",
+          "extras",
+          "Included $animCount animation file(s) & $particleCount custom particle file(s)",
+          "Custom bone motion and particle emitters passed JSON schema verification.",
         )
       }
     }

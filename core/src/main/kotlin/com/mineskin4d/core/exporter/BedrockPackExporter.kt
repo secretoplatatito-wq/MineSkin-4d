@@ -4,10 +4,16 @@ import com.mineskin4d.core.geometry.BedrockConverter
 import com.mineskin4d.core.json.JsonObject
 import com.mineskin4d.core.json.jsonArrayOf
 import com.mineskin4d.core.json.jsonObjectOf
+import com.mineskin4d.core.model.AnimationMode
+import com.mineskin4d.core.model.Axis3D
 import com.mineskin4d.core.model.BedrockGeometry
+import com.mineskin4d.core.model.BoneAnimationTrack
+import com.mineskin4d.core.model.CustomAnimationClip
 import com.mineskin4d.core.model.ExportFileEntry
 import com.mineskin4d.core.model.ExportPackage
 import com.mineskin4d.core.model.ExportRoute
+import com.mineskin4d.core.model.MotionPreset
+import com.mineskin4d.core.model.ParticleAttachment
 import com.mineskin4d.core.model.SkinProject
 import com.mineskin4d.core.model.Vec3
 import com.mineskin4d.core.texture.PngCodec
@@ -130,28 +136,82 @@ object BedrockPackExporter {
     )
 
     val geoJson = serializeBedrockGeometry(geo)
+    val enabledParticles = project.particleAttachments.filter { it.enabled }
+    val activeClip = if (project.animationMode == AnimationMode.CUSTOM) {
+      project.customAnimations.firstOrNull { it.id == project.activeCustomAnimationId }
+        ?: project.customAnimations.firstOrNull()
+    } else null
+    val hasCustomMotionOrParticles = activeClip != null || enabledParticles.isNotEmpty()
+
+    val animMap = linkedMapOf<String, Any?>()
+    val animateList = mutableListOf<Any?>()
+    val particleEffectsMap = linkedMapOf<String, Any?>()
+    val extraEntries = mutableListOf<ExportFileEntry>()
+
+    if (activeClip != null && activeClip.tracks.isNotEmpty()) {
+      animMap["custom_motion"] = "animation.player.mineskin_custom"
+      animateList += "custom_motion"
+      val animFile = serializeBedrockAnimation(project, activeClip)
+      extraEntries += ExportFileEntry(
+        "animations/player.mineskin.animation.json",
+        animFile.toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8),
+      )
+    }
+
+    if (enabledParticles.isNotEmpty()) {
+      animMap["particle_loop"] = "animation.player.mineskin_particles"
+      animateList += "particle_loop"
+      val particleAnim = serializeParticleEmitterAnimation(project, enabledParticles)
+      extraEntries += ExportFileEntry(
+        "animations/player.mineskin_particles.animation.json",
+        particleAnim.toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8),
+      )
+      for (pa in enabledParticles) {
+        val effectKey = particleEffectKey(pa)
+        particleEffectsMap[effectKey] = pa.particleIdentifier
+        if (pa.isCustomJson) {
+          val pJson = serializeBedrockParticle(pa)
+          val fileSlug = pa.particleIdentifier.substringAfter(':').replace(Regex("[^a-zA-Z0-9_]+"), "_")
+          extraEntries += ExportFileEntry(
+            "particles/$fileSlug.particle.json",
+            pJson.toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8),
+          )
+        }
+      }
+    }
+
+    val entityDescEntries = linkedMapOf<String, Any?>(
+      "identifier" to "minecraft:player",
+      "materials" to jsonObjectOf(
+        "default" to "entity_alphatest",
+        "cape" to "entity_alphatest",
+        "animated" to "player_animated",
+      ),
+      "textures" to jsonObjectOf(
+        "default" to "textures/entity/mineskin_custom",
+      ),
+      "geometry" to jsonObjectOf(
+        "default" to geo.identifier,
+      ),
+      "render_controllers" to jsonArrayOf(
+        "controller.render.player.third_person",
+      ),
+    )
+    if (animMap.isNotEmpty()) {
+      entityDescEntries["animations"] = jsonObjectOf(*animMap.entries.map { it.key to it.value }.toTypedArray())
+      entityDescEntries["scripts"] = jsonObjectOf(
+        "animate" to jsonArrayOf(*animateList.toTypedArray()),
+      )
+    }
+    if (particleEffectsMap.isNotEmpty()) {
+      entityDescEntries["particle_effects"] = jsonObjectOf(*particleEffectsMap.entries.map { it.key to it.value }.toTypedArray())
+    }
 
     // Client-entity override based on Mojang/bedrock-samples resource_pack/entity/player.entity.json
     val playerEntityJson = jsonObjectOf(
       "format_version" to "1.10.0",
       "minecraft:client_entity" to jsonObjectOf(
-        "description" to jsonObjectOf(
-          "identifier" to "minecraft:player",
-          "materials" to jsonObjectOf(
-            "default" to "entity_alphatest",
-            "cape" to "entity_alphatest",
-            "animated" to "player_animated",
-          ),
-          "textures" to jsonObjectOf(
-            "default" to "textures/entity/mineskin_custom",
-          ),
-          "geometry" to jsonObjectOf(
-            "default" to geo.identifier,
-          ),
-          "render_controllers" to jsonArrayOf(
-            "controller.render.player.third_person",
-          ),
-        )
+        "description" to jsonObjectOf(*entityDescEntries.entries.map { it.key to it.value }.toTypedArray())
       ),
     )
 
@@ -167,7 +227,9 @@ object BedrockPackExporter {
       1. This is NOT a Dressing Room skin pack. It overrides minecraft:player globally in local/world resource packs.
       2. Remote multiplayer players without this pack will NOT see your custom geometry and may render using their standard skin or local override.
       3. Held-item positioning, armor layers, capes, and first-person arm rendering may be altered or misaligned depending on your Bedrock build (check Compatibility Center, e.g., 26.66 / MCPE-244786 vs 26.70).
-      4. Rollback: Disable or remove this pack in Minecraft Settings -> Global Resources or World Resource Packs.
+      4. Custom animations exported: ${if (activeClip != null) activeClip.name else "None (Minecraft default)"}.
+      5. Particle emitters exported: ${enabledParticles.size}.
+      6. Rollback: Disable or remove this pack in Minecraft Settings -> Global Resources or World Resource Packs.
     """.trimIndent() + "\n"
 
     val files = listOf(
@@ -177,7 +239,13 @@ object BedrockPackExporter {
       ExportFileEntry("textures/entity/mineskin_custom.png", PngCodec.encodeRgba(tex.width, tex.height, tex.argbPixels)),
       ExportFileEntry("texts/en_US.lang", lang.toByteArray(StandardCharsets.UTF_8)),
       ExportFileEntry("MINESKIN_README_EXPERIMENTAL.txt", readmeExperimental.toByteArray(StandardCharsets.UTF_8)),
-    )
+    ) + extraEntries
+
+    val motionSummary = if (hasCustomMotionOrParticles) {
+      "Includes ${if (activeClip != null) "custom animation '${activeClip.name}'" else "default motion"} and ${enabledParticles.size} particle emitter(s)."
+    } else {
+      "Uses standard Minecraft player animations."
+    }
 
     return ExportPackage(
       route = ExportRoute.EXPERIMENTAL_PLAYER_RESOURCE_PACK,
@@ -186,6 +254,7 @@ object BedrockPackExporter {
       installGuide = listOf(
         "Import '${slug}_experimental_player_rp.mcpack' into Minecraft Bedrock Edition.",
         "Activate it in Settings -> Global Resources (or in a specific World -> Resource Packs).",
+        motionSummary,
         "EXPERIMENTAL WARNING: Overriding minecraft:player affects local rendering globally and is not an individually selectable Dressing Room skin. Remote players will not see custom geometry unless they also load the pack.",
       ),
       rollbackGuide = listOf(
@@ -227,6 +296,21 @@ object BedrockPackExporter {
       ExportFileEntry("geometry/${slug}.geo.json", serializeBedrockGeometry(conv.first).toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8)),
       ExportFileEntry("textures/${slug}_atlas.png", PngCodec.encodeRgba(conv.second.width, conv.second.height, conv.second.argbPixels)),
     )
+
+    project.customAnimations.firstOrNull { it.id == project.activeCustomAnimationId }
+      ?.let { clip ->
+        entries += ExportFileEntry(
+          "animations/${slug}.animation.json",
+          serializeBedrockAnimation(project, clip).toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8),
+        )
+      }
+    project.particleAttachments.filter { it.enabled && it.isCustomJson }.forEach { pa ->
+      val fileSlug = pa.particleIdentifier.substringAfter(':').replace(Regex("[^a-zA-Z0-9_]+"), "_")
+      entries += ExportFileEntry(
+        "particles/$fileSlug.particle.json",
+        serializeBedrockParticle(pa).toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8),
+      )
+    }
 
     if (project.includeSourceInBundle) {
       for (sf in sourceModelFiles) {
@@ -320,6 +404,134 @@ object BedrockPackExporter {
       }
     }
     return out.toByteArray()
+  }
+
+  private fun particleEffectKey(pa: ParticleAttachment): String =
+    "fx_${pa.id.replace(Regex("[^a-zA-Z0-9_]+"), "_").take(12)}"
+
+  fun serializeBedrockAnimation(project: SkinProject, clip: CustomAnimationClip): JsonObject {
+    val boneById = project.model.bones.associateBy { it.id }
+    val bonesMap = linkedMapOf<String, Any?>()
+
+    for (track in clip.tracks) {
+      val bone = boneById[track.boneId] ?: continue
+      val boneEntry = linkedMapOf<String, Any?>()
+      if (track.keyframes.isNotEmpty()) {
+        val rotMap = linkedMapOf<String, Any?>()
+        val posMap = linkedMapOf<String, Any?>()
+        track.keyframes.sortedBy { it.timeSec }.forEach { kf ->
+          val tKey = "%.2f".format(kf.timeSec)
+          rotMap[tKey] = vec3Array(kf.rotationDeg)
+          if (kf.positionOffset != Vec3.ZERO) {
+            posMap[tKey] = vec3Array(kf.positionOffset * 16f)
+          }
+        }
+        if (rotMap.isNotEmpty()) boneEntry["rotation"] = jsonObjectOf(*rotMap.entries.map { it.key to it.value }.toTypedArray())
+        if (posMap.isNotEmpty()) boneEntry["position"] = jsonObjectOf(*posMap.entries.map { it.key to it.value }.toTypedArray())
+      } else {
+        val molangRot = trackToMolangRotation(track)
+        boneEntry["rotation"] = jsonArrayOf(molangRot.first, molangRot.second, molangRot.third)
+      }
+      if (boneEntry.isNotEmpty()) {
+        bonesMap[bone.name] = jsonObjectOf(*boneEntry.entries.map { it.key to it.value }.toTypedArray())
+      }
+    }
+
+    return jsonObjectOf(
+      "format_version" to "1.8.0",
+      "animations" to jsonObjectOf(
+        "animation.player.mineskin_custom" to jsonObjectOf(
+          "loop" to clip.loop,
+          "animation_length" to r2(clip.lengthSec),
+          "bones" to jsonObjectOf(*bonesMap.entries.map { it.key to it.value }.toTypedArray()),
+        )
+      ),
+    )
+  }
+
+  private fun trackToMolangRotation(track: BoneAnimationTrack): Triple<Any, Any, Any> {
+    val spd = r2(track.speed * 180f)
+    val amp = r2(track.amplitudeDeg)
+    val expr = when (track.preset) {
+      MotionPreset.SPIN_WHEELS -> "query.anim_time * $spd"
+      MotionPreset.FLAP_WINGS, MotionPreset.BOB_HOVER, MotionPreset.PULSE_SPIKES, MotionPreset.SWAY_TAIL_CAPE ->
+        "math.sin(query.anim_time * $spd) * $amp"
+      MotionPreset.SWORD_SLASH -> "-math.abs(math.sin(query.anim_time * $spd)) * $amp"
+      MotionPreset.STATIC -> 0.0
+    }
+    return when (track.axis) {
+      Axis3D.X -> Triple(expr, 0.0, 0.0)
+      Axis3D.Y -> Triple(0.0, expr, 0.0)
+      Axis3D.Z -> Triple(0.0, 0.0, expr)
+    }
+  }
+
+  fun serializeParticleEmitterAnimation(project: SkinProject, attachments: List<ParticleAttachment>): JsonObject {
+    val boneById = project.model.bones.associateBy { it.id }
+    val particleList = attachments.map { pa ->
+      val locator = boneById[pa.boneId]?.name ?: "body"
+      jsonObjectOf(
+        "effect" to particleEffectKey(pa),
+        "locator" to locator,
+      )
+    }
+    return jsonObjectOf(
+      "format_version" to "1.8.0",
+      "animations" to jsonObjectOf(
+        "animation.player.mineskin_particles" to jsonObjectOf(
+          "loop" to true,
+          "animation_length" to 1.0,
+          "particle_effects" to jsonObjectOf(
+            "0.0" to jsonArrayOf(*particleList.toTypedArray()),
+          ),
+        )
+      ),
+    )
+  }
+
+  fun serializeBedrockParticle(pa: ParticleAttachment): JsonObject {
+    val r = r2(((pa.colorArgb ushr 16) and 0xFF) / 255f)
+    val g = r2(((pa.colorArgb ushr 8) and 0xFF) / 255f)
+    val b = r2((pa.colorArgb and 0xFF) / 255f)
+    val size = r2(pa.particleSize.coerceIn(0.02f, 0.4f))
+    return jsonObjectOf(
+      "format_version" to "1.10.0",
+      "particle_effect" to jsonObjectOf(
+        "description" to jsonObjectOf(
+          "identifier" to pa.particleIdentifier,
+          "basic_render_parameters" to jsonObjectOf(
+            "material" to "particles_alpha",
+            "texture" to "textures/particle/particles",
+          ),
+        ),
+        "components" to jsonObjectOf(
+          "minecraft:emitter_rate_steady" to jsonObjectOf(
+            "spawn_rate" to r2(pa.ratePerSec),
+            "max_particles" to 64,
+          ),
+          "minecraft:emitter_lifetime_looping" to jsonObjectOf(
+            "active_time" to 1.0,
+          ),
+          "minecraft:emitter_shape_point" to jsonObjectOf(
+            "offset" to vec3Array(pa.offset * 16f),
+          ),
+          "minecraft:particle_lifetime_expression" to jsonObjectOf(
+            "max_lifetime" to 1.1,
+          ),
+          "minecraft:particle_initial_speed" to r2(pa.speed),
+          "minecraft:particle_motion_dynamic" to jsonObjectOf(
+            "linear_acceleration" to jsonArrayOf(0.0, 0.5, 0.0),
+          ),
+          "minecraft:particle_appearance_billboard" to jsonObjectOf(
+            "size" to jsonArrayOf(size, size),
+            "facing_camera_mode" to "rotate_xyz",
+          ),
+          "minecraft:particle_appearance_tinting" to jsonObjectOf(
+            "color" to jsonArrayOf(r, g, b, 1.0),
+          ),
+        ),
+      ),
+    )
   }
 
   private fun vec3Array(v: Vec3) = jsonArrayOf(r2(v.x), r2(v.y), r2(v.z))

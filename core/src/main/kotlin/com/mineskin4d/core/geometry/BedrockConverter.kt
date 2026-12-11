@@ -162,54 +162,145 @@ object BedrockConverter {
       boneSpecs += BoneVoxelSpec(bone, cuboids, assignedParts.any { it.triangles.size > 400 })
     }
 
-    // Build deterministic palette texture atlas where each color gets an 8x8 tile
     val texSize = profile.textureResolution.coerceIn(64, 512)
-    val colorList = paletteColors.keys.toList().ifEmpty { listOf(0xFF9D6CFF.toInt()) }
-    val tilePx = 8
-    val tilesPerRow = (texSize / tilePx).coerceAtLeast(1)
     val atlasPixels = IntArray(texSize * texSize) { 0xFF1A1D2D.toInt() }
+    val matsById = riggedModel.materials.associateBy { it.id }
+    val texById = riggedModel.textures.associateBy { it.id }
+    val hasAnySourceTexture = riggedModel.parts.any { p -> matsById[p.materialId]?.textureId in texById }
+    val totalOutputCuboids = boneSpecs.sumOf { it.cuboids.size }
 
-    colorList.forEachIndexed { cIdx, argb ->
-      val tx = (cIdx % tilesPerRow) * tilePx
-      val ty = (cIdx / tilesPerRow) * tilePx
-      if (ty + tilePx <= texSize) {
-        for (yy in 0 until tilePx) {
-          for (xx in 0 until tilePx) {
-            atlasPixels[(ty + yy) * texSize + (tx + xx)] = argb
+    // Decide whether to allocate high-detail per-face texture patches or 8x8 color-palette tiles
+    val faceNames = listOf("north", "south", "east", "west", "up", "down")
+    val totalFaceCount = (totalOutputCuboids * faceNames.size).coerceAtLeast(1)
+    val patchPx = when {
+      !profile.preserveSourceTextureDetails || !hasAnySourceTexture -> 0
+      totalFaceCount <= (texSize / 8) * (texSize / 8) -> 8
+      totalFaceCount <= (texSize / 4) * (texSize / 4) -> 4
+      totalFaceCount <= (texSize / 2) * (texSize / 2) -> 2
+      else -> 0
+    }
+
+    val colorList = paletteColors.keys.toList().ifEmpty { listOf(0xFF9D6CFF.toInt()) }
+    var paletteTilesPerRow = (texSize / 8).coerceAtLeast(1)
+    if (patchPx == 0) {
+      val tilePx = 8
+      paletteTilesPerRow = (texSize / tilePx).coerceAtLeast(1)
+      colorList.forEachIndexed { cIdx, argb ->
+        val tx = (cIdx % paletteTilesPerRow) * tilePx
+        val ty = (cIdx / paletteTilesPerRow) * tilePx
+        if (ty + tilePx <= texSize) {
+          for (yy in 0 until tilePx) {
+            for (xx in 0 until tilePx) {
+              atlasPixels[(ty + yy) * texSize + (tx + xx)] = argb
+            }
           }
         }
       }
     }
 
-    val bakedTexture = TextureAsset(
-      id = "converted_palette_atlas",
-      name = "mineskin_converted_${texSize}.png",
-      width = texSize,
-      height = texSize,
-      argbPixels = atlasPixels,
-      hasTransparency = false,
-    )
+    val patchCols = if (patchPx > 0) (texSize / patchPx).coerceAtLeast(1) else 1
+    var nextPatchIndex = 0
+    var anyTransparentAtlas = false
 
     val bedrockBones = boneSpecs.map { spec ->
-      val cubes = spec.cuboids.map { c ->
-        val cIdx = (c.colorSlot - 1).coerceIn(0, colorList.lastIndex)
-        val tileU = ((cIdx % tilesPerRow) * tilePx + 1).toFloat()
-        val tileV = ((cIdx / tilesPerRow) * tilePx + 1).toFloat()
-        val uvFace = BedrockFaceUv(tileU to tileV, (tilePx - 2).toFloat() to (tilePx - 2).toFloat())
-        BedrockCube(
-          origin = c.originPx,
-          size = c.sizePx,
-          uv = BedrockUvSpec(
-            perFace = mapOf(
-              "north" to uvFace,
-              "south" to uvFace,
-              "east" to uvFace,
-              "west" to uvFace,
-              "up" to uvFace,
-              "down" to uvFace,
+      val assignedParts = partsByBoneId[spec.bone.id].orEmpty()
+      val invPxScale = 1f / pxScale
+
+      // Precompute triangle bounding boxes once per bone for fast nearest-surface UV sampling
+      val boneTris = if (patchPx > 0) {
+        assignedParts.flatMap { part ->
+          val mat = matsById[part.materialId]
+          val tex = mat?.textureId?.let { texById[it] }
+          val fallbackColor = mat?.baseColorArgb ?: part.previewTintArgb
+          part.triangles.map { tri ->
+            val v0 = part.vertices[tri.i0]
+            val v1 = part.vertices[tri.i1]
+            val v2 = part.vertices[tri.i2]
+            TriSampleEntry(
+              v0 = v0,
+              v1 = v1,
+              v2 = v2,
+              bounds = BoundingBox.fromPoints(listOf(v0.position, v1.position, v2.position)),
+              tex = tex,
+              fallbackArgb = fallbackColor,
             )
-          ),
-        )
+          }
+        }
+      } else emptyList()
+
+      val cubes = spec.cuboids.map { c ->
+        if (patchPx > 0 && boneTris.isNotEmpty()) {
+          val x0 = c.originPx.x * invPxScale
+          val y0 = c.originPx.y * invPxScale
+          val z0 = c.originPx.z * invPxScale
+          val x1 = (c.originPx.x + c.sizePx.x) * invPxScale
+          val y1 = (c.originPx.y + c.sizePx.y) * invPxScale
+          val z1 = (c.originPx.z + c.sizePx.z) * invPxScale
+          val margin = voxelStepMeters * 1.35f
+          val nearbyTris = boneTris.filter { t ->
+            t.bounds.max.x >= x0 - margin && t.bounds.min.x <= x1 + margin &&
+              t.bounds.max.y >= y0 - margin && t.bounds.min.y <= y1 + margin &&
+              t.bounds.max.z >= z0 - margin && t.bounds.min.z <= z1 + margin
+          }.ifEmpty { boneTris.take(12) }
+
+          val cIdx = (c.colorSlot - 1).coerceIn(0, colorList.lastIndex)
+          val defaultSolid = colorList[cIdx]
+          val perFace = linkedMapOf<String, BedrockFaceUv>()
+
+          for (face in faceNames) {
+            val pIdx = nextPatchIndex++
+            val pxX = (pIdx % patchCols) * patchPx
+            val pxY = (pIdx / patchCols) * patchPx
+            if (pxY + patchPx <= texSize) {
+              for (fy in 0 until patchPx) {
+                val ty = (fy + 0.5f) / patchPx.toFloat()
+                for (fx in 0 until patchPx) {
+                  val tx = (fx + 0.5f) / patchPx.toFloat()
+                  val samplePos = cuboidFacePoint(face, x0, y0, z0, x1, y1, z1, tx, ty)
+                  val argb = sampleSurfaceColorAtPoint(
+                    point = samplePos,
+                    tris = nearbyTris,
+                    nearestFilter = profile.pixelArtNearestFilter,
+                    fallbackArgb = defaultSolid,
+                  )
+                  if (((argb ushr 24) and 0xFF) < 255) anyTransparentAtlas = true
+                  atlasPixels[(pxY + fy) * texSize + (pxX + fx)] = argb
+                }
+              }
+            }
+            val inset = if (patchPx >= 4) 0.25f else 0.05f
+            perFace[face] = BedrockFaceUv(
+              uv = (pxX + inset) to (pxY + inset),
+              uvSize = (patchPx - inset * 2f) to (patchPx - inset * 2f),
+            )
+          }
+
+          BedrockCube(
+            origin = c.originPx,
+            size = c.sizePx,
+            uv = BedrockUvSpec(perFace = perFace),
+          )
+        } else {
+          val cIdx = (c.colorSlot - 1).coerceIn(0, colorList.lastIndex)
+          val tilePx = 8
+          val tileU = ((cIdx % paletteTilesPerRow) * tilePx + 1).toFloat()
+          val tileV = ((cIdx / paletteTilesPerRow) * tilePx + 1).toFloat()
+          val uvFace = BedrockFaceUv(tileU to tileV, (tilePx - 2).toFloat() to (tilePx - 2).toFloat())
+          BedrockCube(
+            origin = c.originPx,
+            size = c.sizePx,
+            uv = BedrockUvSpec(
+              perFace = mapOf(
+                "north" to uvFace,
+                "south" to uvFace,
+                "east" to uvFace,
+                "west" to uvFace,
+                "up" to uvFace,
+                "down" to uvFace,
+              )
+            ),
+          )
+        }
       }
       val parentName = spec.bone.parentId?.let { pid -> bonesById[pid]?.name }
       BedrockBone(
@@ -220,6 +311,15 @@ object BedrockConverter {
         cubes = cubes,
       )
     }
+
+    val bakedTexture = TextureAsset(
+      id = "converted_palette_atlas",
+      name = "mineskin_converted_${texSize}.png",
+      width = texSize,
+      height = texSize,
+      argbPixels = atlasPixels,
+      hasTransparency = anyTransparentAtlas,
+    )
 
     val geometry = BedrockGeometry(
       formatVersion = profile.targetGeometryFormatVersion,
@@ -526,6 +626,109 @@ object BedrockConverter {
       }
     }
     return (p - closest).lengthSquared() <= threshold * threshold
+  }
+
+  private data class TriSampleEntry(
+    val v0: Vertex,
+    val v1: Vertex,
+    val v2: Vertex,
+    val bounds: BoundingBox,
+    val tex: TextureAsset?,
+    val fallbackArgb: Int,
+  )
+
+  private fun cuboidFacePoint(
+    face: String,
+    x0: Float,
+    y0: Float,
+    z0: Float,
+    x1: Float,
+    y1: Float,
+    z1: Float,
+    tx: Float,
+    ty: Float,
+  ): Vec3 {
+    val yInv = 1f - ty
+    return when (face) {
+      "north" -> Vec3(x0 + (x1 - x0) * tx, y0 + (y1 - y0) * yInv, z0)
+      "south" -> Vec3(x1 - (x1 - x0) * tx, y0 + (y1 - y0) * yInv, z1)
+      "east" -> Vec3(x1, y0 + (y1 - y0) * yInv, z0 + (z1 - z0) * tx)
+      "west" -> Vec3(x0, y0 + (y1 - y0) * yInv, z1 - (z1 - z0) * tx)
+      "up" -> Vec3(x0 + (x1 - x0) * tx, y1, z1 - (z1 - z0) * ty)
+      else -> Vec3(x0 + (x1 - x0) * tx, y0, z0 + (z1 - z0) * ty)
+    }
+  }
+
+  private fun sampleSurfaceColorAtPoint(
+    point: Vec3,
+    tris: List<TriSampleEntry>,
+    nearestFilter: Boolean,
+    fallbackArgb: Int,
+  ): Int {
+    var bestDistSq = Float.POSITIVE_INFINITY
+    var bestEntry: TriSampleEntry? = null
+    var bestBary = Triple(1f, 0f, 0f)
+
+    for (entry in tris) {
+      val (closest, bary) = closestPointAndBarycentric(point, entry.v0.position, entry.v1.position, entry.v2.position)
+      val d2 = (point - closest).lengthSquared()
+      if (d2 < bestDistSq) {
+        bestDistSq = d2
+        bestEntry = entry
+        bestBary = bary
+      }
+    }
+
+    val hit = bestEntry ?: return fallbackArgb
+    val tex = hit.tex ?: return hit.fallbackArgb
+    val (w0, w1, w2) = bestBary
+    val u = hit.v0.uv.u * w0 + hit.v1.uv.u * w1 + hit.v2.uv.u * w2
+    val v = hit.v0.uv.v * w0 + hit.v1.uv.v * w1 + hit.v2.uv.v * w2
+    val sampled = TextureAtlasBaker.sampleTexture(tex, u, v, nearestFilter)
+    return if (((sampled ushr 24) and 0xFF) < 16) hit.fallbackArgb else sampled
+  }
+
+  private fun closestPointAndBarycentric(p: Vec3, a: Vec3, b: Vec3, c: Vec3): Pair<Vec3, Triple<Float, Float, Float>> {
+    val ab = b - a
+    val ac = c - a
+    val ap = p - a
+    val d1 = ab.dot(ap)
+    val d2 = ac.dot(ap)
+    if (d1 <= 0f && d2 <= 0f) return a to Triple(1f, 0f, 0f)
+
+    val bp = p - b
+    val d3 = ab.dot(bp)
+    val d4 = ac.dot(bp)
+    if (d3 >= 0f && d4 <= d3) return b to Triple(0f, 1f, 0f)
+
+    val vc = d1 * d4 - d3 * d2
+    if (vc <= 0f && d1 >= 0f && d3 <= 0f) {
+      val v = d1 / (d1 - d3)
+      return (a + ab * v) to Triple(1f - v, v, 0f)
+    }
+
+    val cp = p - c
+    val d5 = ab.dot(cp)
+    val d6 = ac.dot(cp)
+    if (d6 >= 0f && d5 <= d6) return c to Triple(0f, 0f, 1f)
+
+    val vb = d5 * d2 - d1 * d6
+    if (vb <= 0f && d2 >= 0f && d6 <= 0f) {
+      val w = d2 / (d2 - d6)
+      return (a + ac * w) to Triple(1f - w, 0f, w)
+    }
+
+    val va = d3 * d6 - d5 * d4
+    if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f) {
+      val w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+      return (b + (c - b) * w) to Triple(0f, 1f - w, w)
+    }
+
+    val denom = 1f / (va + vb + vc).coerceAtLeast(1e-6f)
+    val v = vb * denom
+    val w = vc * denom
+    val u = (1f - v - w).coerceIn(0f, 1f)
+    return (a + ab * v + ac * w) to Triple(u, v, w)
   }
 
   private fun computeDeterministicHash(geometry: BedrockGeometry, tex: TextureAsset): String {

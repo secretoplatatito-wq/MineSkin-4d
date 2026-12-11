@@ -215,14 +215,27 @@ data class Triangle(
   val materialIndex: Int = 0,
 )
 
-enum class BedrockBoneType(val id: String, val displayName: String, val defaultParent: String?) {
-  ROOT("root", "Root", null),
-  BODY("body", "Body / Torso", "root"),
-  HEAD("head", "Head", "body"),
-  RIGHT_ARM("rightArm", "Right Arm", "body"),
-  LEFT_ARM("leftArm", "Left Arm", "body"),
-  RIGHT_LEG("rightLeg", "Right Leg", "root"),
-  LEFT_LEG("leftLeg", "Left Leg", "root"),
+enum class BedrockBoneType(
+  val id: String,
+  val displayName: String,
+  val defaultParent: String?,
+  val isStandardHumanoid: Boolean = false,
+) {
+  ROOT("root", "Root", null, isStandardHumanoid = true),
+  BODY("body", "Body / Torso", "root", isStandardHumanoid = true),
+  HEAD("head", "Head", "body", isStandardHumanoid = true),
+  RIGHT_ARM("rightArm", "Right Arm", "body", isStandardHumanoid = true),
+  LEFT_ARM("leftArm", "Left Arm", "body", isStandardHumanoid = true),
+  RIGHT_LEG("rightLeg", "Right Leg", "root", isStandardHumanoid = true),
+  LEFT_LEG("leftLeg", "Left Leg", "root", isStandardHumanoid = true),
+  WING_LEFT("wingLeft", "Left Wing", "body"),
+  WING_RIGHT("wingRight", "Right Wing", "body"),
+  WHEEL("wheel", "Wheel / Rotor", "root"),
+  SPIKE("spike", "Spike / Horn", "body"),
+  SWORD("sword", "Sword / Weapon", "rightArm"),
+  SHIELD("shield", "Shield / Offhand", "leftArm"),
+  TAIL("tail", "Tail", "body"),
+  CAPE("cape", "Cape / Cloak", "body"),
   ACCESSORY("accessory", "Accessory", "body"),
   CUSTOM("custom", "Custom Bone", "body");
 
@@ -383,6 +396,7 @@ data class ConversionProfile(
   val targetGeometryFormatVersion: String = "1.12.0",
   val pixelArtNearestFilter: Boolean = true,
   val useFlatColorFallbackWhenMissingTexture: Boolean = true,
+  val preserveSourceTextureDetails: Boolean = true,
   val unitScaleToBedrockPixels: Float = 16f,
 ) {
   companion object {
@@ -543,6 +557,8 @@ enum class FixTarget(val label: String) {
   OUTLINER("Open Outliner"),
   SEGMENTATION("Open Segmentation"),
   RIGGING("Open Rigging"),
+  ANIMATION("Open Animation"),
+  PARTICLES("Open Particles"),
   TEXTURE_UV("Open Texture & UV"),
   CONVERSION("Open Conversion"),
   COMPATIBILITY("Open Compatibility"),
@@ -566,8 +582,91 @@ enum class ProjectStatus(val label: String) {
   ARCHIVED("Archived"),
 }
 
+enum class AnimationMode(val label: String) {
+  MINECRAFT_DEFAULT("Minecraft Default"),
+  CUSTOM("Custom Animation"),
+}
+
+enum class MinecraftDefaultAnimation(val label: String) {
+  REST("Rest Pose"),
+  IDLE("Idle Breathe"),
+  WALK("Walk Cycle"),
+  ARM_SWING("Attack / Arm Swing"),
+  SNEAK("Sneak Crouch"),
+  FLY_GLIDE("Elytra / Wing Glide"),
+}
+
+enum class Axis3D(val label: String) {
+  X("X (Pitch)"),
+  Y("Y (Yaw)"),
+  Z("Z (Roll)"),
+}
+
+enum class MotionPreset(val label: String) {
+  STATIC("Keyframe / Static"),
+  FLAP_WINGS("Flap Wings"),
+  SPIN_WHEELS("Spin Wheels (360°)"),
+  SWORD_SLASH("Sword Slash"),
+  PULSE_SPIKES("Pulse / Flare Spikes"),
+  SWAY_TAIL_CAPE("Sway Tail / Cape"),
+  BOB_HOVER("Hover / Bob"),
+}
+
+data class BoneKeyframe(
+  val timeSec: Float,
+  val rotationDeg: Vec3 = Vec3.ZERO,
+  val positionOffset: Vec3 = Vec3.ZERO,
+)
+
+data class BoneAnimationTrack(
+  val boneId: String,
+  val preset: MotionPreset = MotionPreset.STATIC,
+  val axis: Axis3D = Axis3D.X,
+  val speed: Float = 1.0f,
+  val amplitudeDeg: Float = 28f,
+  val phaseOffsetDeg: Float = 0f,
+  val keyframes: List<BoneKeyframe> = emptyList(),
+)
+
+data class CustomAnimationClip(
+  val id: String,
+  val name: String,
+  val loop: Boolean = true,
+  val lengthSec: Float = 2.0f,
+  val tracks: List<BoneAnimationTrack> = emptyList(),
+)
+
+enum class ParticlePreset(
+  val label: String,
+  val bedrockId: String,
+  val defaultColorArgb: Int,
+  val isCustomJson: Boolean = false,
+) {
+  CUSTOM_SPARKLE("Custom Sparkle / Aura", "mineskin:custom_sparkle", 0xFF9D6CFF.toInt(), isCustomJson = true),
+  FLAME("Vanilla Flame", "minecraft:flame_particle", 0xFFFF7A18.toInt()),
+  SOUL_FLAME("Soul Flame", "minecraft:soul_flame_particle", 0xFF38BDF8.toInt()),
+  END_ROD("End Rod Glow", "minecraft:endrod", 0xFFF8FAFC.toInt()),
+  CRIT_SPARK("Critical Spark", "minecraft:critical_hit_emitter", 0xFFFBBF24.toInt()),
+  DRAGON_BREATH("Dragon Trail", "minecraft:dragon_breath_trail", 0xFFE056FD.toInt()),
+}
+
+data class ParticleAttachment(
+  val id: String,
+  val name: String,
+  val boneId: String,
+  val preset: ParticlePreset = ParticlePreset.CUSTOM_SPARKLE,
+  val particleIdentifier: String = preset.bedrockId,
+  val isCustomJson: Boolean = preset.isCustomJson,
+  val offset: Vec3 = Vec3.ZERO,
+  val colorArgb: Int = preset.defaultColorArgb,
+  val ratePerSec: Float = 14f,
+  val particleSize: Float = 0.08f,
+  val speed: Float = 0.65f,
+  val enabled: Boolean = true,
+)
+
 data class SkinProject(
-  val schemaVersion: Int = 1,
+  val schemaVersion: Int = 2,
   val id: String,
   val name: String,
   val createdAtEpochMs: Long,
@@ -582,6 +681,11 @@ data class SkinProject(
   val convertedGeometry: BedrockGeometry? = null,
   val bakedAtlasTexture: TextureAsset? = null,
   val conversionReport: ConversionReport? = null,
+  val animationMode: AnimationMode = AnimationMode.MINECRAFT_DEFAULT,
+  val defaultMinecraftAnim: MinecraftDefaultAnimation = MinecraftDefaultAnimation.IDLE,
+  val customAnimations: List<CustomAnimationClip> = emptyList(),
+  val activeCustomAnimationId: String? = null,
+  val particleAttachments: List<ParticleAttachment> = emptyList(),
 )
 
 enum class CompatibilityStatus(val label: String) {

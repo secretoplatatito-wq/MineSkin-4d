@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -29,7 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -51,9 +52,11 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.components.ActiveProgressCard
 import com.example.ui.components.PillBadge
 import com.example.ui.theme.AcidLime
+import com.example.ui.theme.DeepCyanContainer
 import com.example.ui.theme.DeepLimeContainer
 import com.example.ui.theme.DeepVioletContainer
 import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.SkyCyan
 import com.example.viewmodel.ActiveTaskProgress
 import com.example.viewmodel.EditorTab
 import com.example.viewport.CameraPreset
@@ -61,12 +64,17 @@ import com.example.viewport.MineSkinViewport3D
 import com.example.viewport.SelectionToolMode
 import com.example.viewport.ViewportController
 import com.example.viewport.ViewportDisplayOptions
-import com.mineskin4d.core.model.Bone
-import com.mineskin4d.core.model.ConversionProfile
+import com.mineskin4d.core.model.AnimationMode
 import com.mineskin4d.core.model.BedrockBoneType
+import com.mineskin4d.core.model.Bone
+import com.mineskin4d.core.model.BoneAnimationTrack
+import com.mineskin4d.core.model.ConversionProfile
+import com.mineskin4d.core.model.MinecraftDefaultAnimation
+import com.mineskin4d.core.model.ParticleAttachment
+import com.mineskin4d.core.model.ParticlePreset
 import com.mineskin4d.core.model.SkinProject
 import com.mineskin4d.core.model.TextureAsset
-import com.mineskin4d.core.rigging.PosePreviewMode
+import com.mineskin4d.core.model.Vec3
 import com.mineskin4d.core.segmentation.CutPlane
 import com.mineskin4d.core.segmentation.CutPreviewResult
 
@@ -108,7 +116,19 @@ fun EditorStudioScreen(
   onRunGuidedAutoRig: () -> Unit,
   onAssignPartToBone: (String, String) -> Unit,
   onUpdateBone: (String, (Bone) -> Bone) -> Unit,
-  onAddCustomBone: (String, BedrockBoneType) -> Unit,
+  onAddCustomBone: (String, BedrockBoneType, String?) -> Unit,
+  onSnapBonePivotToPart: (String, String?) -> Unit,
+  onDeleteBone: (String) -> Unit,
+  onSetAnimationMode: (AnimationMode) -> Unit,
+  onSetDefaultMinecraftAnim: (MinecraftDefaultAnimation) -> Unit,
+  onAutoPopulateCustomClip: () -> Unit,
+  onUpsertTrack: (BoneAnimationTrack) -> Unit,
+  onRecordKeyframe: (String, Float, Vec3) -> Unit,
+  onAddParticle: (String, ParticlePreset, String) -> Unit,
+  onUpdateParticle: (String, (ParticleAttachment) -> ParticleAttachment) -> Unit,
+  onRemoveParticle: (String) -> Unit,
+  onApplyTextureUri: (Uri, String?, String?) -> Unit,
+  onFlipUvsVertical: (String?) -> Unit,
   onToggleSlimModel: (Boolean) -> Unit,
   onUpdateProfile: (ConversionProfile) -> Unit,
   onRunConversion: () -> Unit,
@@ -148,7 +168,7 @@ fun EditorStudioScreen(
           Column {
             Text(project.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             Text(
-              if (showConverted && convertedPreviewModel != null) "Converted Bedrock Cuboid Preview" else "Original / Working Mesh",
+              if (showConverted && convertedPreviewModel != null) "Converted Bedrock Cuboid Preview" else "3D Skin Workbench Mesh",
               style = MaterialTheme.typography.labelSmall,
               color = if (showConverted) AcidLime else ElectricViolet,
             )
@@ -186,6 +206,7 @@ fun EditorStudioScreen(
           Box(modifier = vpMod.background(Color(0xFF0B0C12))) {
             MineSkinViewport3D(
               model = activeModel,
+              project = project,
               selectedPartId = selectedPartId,
               selectedTriangles = selectedTriangles,
               displayOptions = displayOptions,
@@ -255,6 +276,11 @@ fun EditorStudioScreen(
               OverlayChip("Wire", displayOptions.showWireframe) { displayOptions = displayOptions.copy(showWireframe = !displayOptions.showWireframe) }
               OverlayChip("Bones", displayOptions.showBones) { displayOptions = displayOptions.copy(showBones = !displayOptions.showBones) }
               OverlayChip("Tex", displayOptions.showTextures) { displayOptions = displayOptions.copy(showTextures = !displayOptions.showTextures) }
+              OverlayChip("Particles", displayOptions.showParticles) { displayOptions = displayOptions.copy(showParticles = !displayOptions.showParticles) }
+              OverlayChip(
+                if (displayOptions.animationPlaying) "Pause" else "Play",
+                displayOptions.animationPlaying,
+              ) { displayOptions = displayOptions.copy(animationPlaying = !displayOptions.animationPlaying) }
               OverlayChip("Box", displayOptions.showBoundingBox) { displayOptions = displayOptions.copy(showBoundingBox = !displayOptions.showBoundingBox) }
               OverlayChip("Norm", displayOptions.showNormals) { displayOptions = displayOptions.copy(showNormals = !displayOptions.showNormals) }
               OverlayChip("Grid", displayOptions.showGrid) { displayOptions = displayOptions.copy(showGrid = !displayOptions.showGrid) }
@@ -269,19 +295,31 @@ fun EditorStudioScreen(
               shape = RoundedCornerShape(10.dp),
               modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
             ) {
-              PillBadge(
-                text = if (showConverted) "PREVIEW (APPROX)" else "${activeModel.parts.size} PARTS",
-                containerColor = if (showConverted) DeepLimeContainer else DeepVioletContainer,
-                contentColor = if (showConverted) AcidLime else ElectricViolet,
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.padding(2.dp),
-              )
+              ) {
+                PillBadge(
+                  text = if (project.animationMode == AnimationMode.CUSTOM) "CUSTOM 4D" else "MC ANIM",
+                  containerColor = if (project.animationMode == AnimationMode.CUSTOM) DeepCyanContainer else DeepVioletContainer,
+                  contentColor = if (project.animationMode == AnimationMode.CUSTOM) SkyCyan else ElectricViolet,
+                )
+                PillBadge(
+                  text = if (showConverted) "CONVERTED" else "${activeModel.parts.size} PARTS",
+                  containerColor = if (showConverted) DeepLimeContainer else DeepVioletContainer,
+                  contentColor = if (showConverted) AcidLime else ElectricViolet,
+                )
+              }
             }
           }
         }
 
         val inspectorPane: @Composable (Modifier) -> Unit = { insMod ->
           Column(modifier = insMod.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-            PrimaryTabRow(selectedTabIndex = activeTab.ordinal) {
+            PrimaryScrollableTabRow(
+              selectedTabIndex = activeTab.ordinal,
+              edgePadding = 8.dp,
+            ) {
               EditorTab.entries.forEach { tab ->
                 Tab(
                   selected = activeTab == tab,
@@ -334,12 +372,35 @@ fun EditorStudioScreen(
                   onAssignPartToBone = onAssignPartToBone,
                   onUpdateBone = onUpdateBone,
                   onAddCustomBone = onAddCustomBone,
+                  onSnapBonePivotToPart = onSnapBonePivotToPart,
+                  onDeleteBone = onDeleteBone,
+                )
+                EditorTab.ANIM -> AnimationWorkbenchPanel(
+                  project = project,
+                  animationPlaying = displayOptions.animationPlaying,
+                  animationSpeed = displayOptions.animationSpeed,
+                  onTogglePlaying = { playing -> displayOptions = displayOptions.copy(animationPlaying = playing) },
+                  onSetSpeed = { speed -> displayOptions = displayOptions.copy(animationSpeed = speed) },
+                  onSetAnimationMode = onSetAnimationMode,
+                  onSetDefaultMinecraftAnim = onSetDefaultMinecraftAnim,
+                  onAutoPopulateCustomClip = onAutoPopulateCustomClip,
+                  onUpsertTrack = onUpsertTrack,
+                  onRecordKeyframe = onRecordKeyframe,
+                )
+                EditorTab.PARTICLES -> ParticlesWorkbenchPanel(
+                  project = project,
+                  onAddParticle = onAddParticle,
+                  onUpdateParticle = onUpdateParticle,
+                  onRemoveParticle = onRemoveParticle,
                 )
                 EditorTab.TEXTURE -> TextureUvPanel(
                   project = project,
+                  selectedPartId = selectedPartId,
                   standardSkin64 = standardSkin64,
                   onToggleSlimModel = onToggleSlimModel,
                   onUpdateProfile = onUpdateProfile,
+                  onApplyTextureUri = onApplyTextureUri,
+                  onFlipUvsVertical = onFlipUvsVertical,
                 )
                 EditorTab.CONVERT -> ConversionPanel(
                   project = project,

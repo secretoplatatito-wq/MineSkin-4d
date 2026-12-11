@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -24,7 +28,11 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FilterCenterFocus
+import androidx.compose.material.icons.outlined.Flip
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -350,12 +358,16 @@ fun RiggingPanel(
   onRunGuidedAutoRig: () -> Unit,
   onAssignPartToBone: (String, String) -> Unit,
   onUpdateBone: (String, (Bone) -> Bone) -> Unit,
-  onAddCustomBone: (String, BedrockBoneType) -> Unit,
+  onAddCustomBone: (String, BedrockBoneType, String?) -> Unit,
+  onSnapBonePivotToPart: (String, String?) -> Unit,
+  onDeleteBone: (String) -> Unit,
 ) {
   var selectedBoneId by remember(project.model.bones.size) {
     mutableStateOf(project.model.bones.firstOrNull()?.id)
   }
   var customBoneName by remember { mutableStateOf("") }
+  var selectedNewBoneType by remember { mutableStateOf(BedrockBoneType.ACCESSORY) }
+  var selectedNewParentId by remember { mutableStateOf<String?>(null) }
   var boneSearch by remember { mutableStateOf("") }
   val activePart = project.model.parts.firstOrNull { it.id == selectedPartId } ?: project.model.parts.firstOrNull()
   val rigIssues = remember(project.model) { RigEngine.validateRig(project.model) }
@@ -368,11 +380,11 @@ fun RiggingPanel(
       ) {
         Icon(Icons.Outlined.AutoFixHigh, null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text("Guided Auto-Rig")
+        Text("Auto-Rig + Create Joint Bones")
       }
     }
 
-    Text("Pose Preview", style = MaterialTheme.typography.titleSmall)
+    Text("Quick Pose Preview", style = MaterialTheme.typography.titleSmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
       PosePreviewMode.entries.forEach { mode ->
         FilterChip(
@@ -418,8 +430,15 @@ fun RiggingPanel(
       Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text("Bone Pivot & Rotation: ${editingBone.name}", style = MaterialTheme.typography.titleSmall)
-            PillBadge(editingBone.targetBedrockBone.id, DeepCyanContainer, SkyCyan)
+            Text("Joint & Pivot: ${editingBone.name}", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              PillBadge(editingBone.targetBedrockBone.id, DeepCyanContainer, SkyCyan)
+              if (project.model.bones.size > 1 && !editingBone.targetBedrockBone.isStandardHumanoid) {
+                IconButton(onClick = { onDeleteBone(editingBone.id) }) {
+                  Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete bone")
+                }
+              }
+            }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
             project.model.bones.forEach { b ->
@@ -430,6 +449,22 @@ fun RiggingPanel(
               )
             }
           }
+          Text("Parent Joint:", style = MaterialTheme.typography.labelSmall)
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FilterChip(
+              selected = editingBone.parentId == null,
+              onClick = { onUpdateBone(editingBone.id) { it.copy(parentId = null) } },
+              label = { Text("(None / Root)") },
+            )
+            project.model.bones.filter { it.id != editingBone.id }.forEach { p ->
+              FilterChip(
+                selected = editingBone.parentId == p.id,
+                onClick = { onUpdateBone(editingBone.id) { it.copy(parentId = p.id) } },
+                label = { Text(p.name) },
+              )
+            }
+          }
+
           Text("Pivot X (${"%.2f".format(editingBone.pivot.x)}) / Y (${"%.2f".format(editingBone.pivot.y)}) / Z (${"%.2f".format(editingBone.pivot.z)})", style = MaterialTheme.typography.labelSmall)
           Slider(
             value = editingBone.pivot.x.coerceIn(-1.5f, 1.5f),
@@ -441,36 +476,101 @@ fun RiggingPanel(
             onValueChange = { v -> onUpdateBone(editingBone.id) { it.copy(pivot = it.pivot.copy(y = v)) } },
             valueRange = -0.5f..2.5f,
           )
-          Text("Test Rotation X: ${editingBone.rotationDeg.x.roundToInt()}° • Y: ${editingBone.rotationDeg.y.roundToInt()}°", style = MaterialTheme.typography.labelSmall)
           Slider(
-            value = editingBone.rotationDeg.x.coerceIn(-90f, 90f),
-            onValueChange = { v -> onUpdateBone(editingBone.id) { it.copy(rotationDeg = it.rotationDeg.copy(x = v)) } },
-            valueRange = -90f..90f,
+            value = editingBone.pivot.z.coerceIn(-1.5f, 1.5f),
+            onValueChange = { v -> onUpdateBone(editingBone.id) { it.copy(pivot = it.pivot.copy(z = v)) } },
+            valueRange = -1.5f..1.5f,
           )
-          Slider(
-            value = editingBone.rotationDeg.y.coerceIn(-90f, 90f),
-            onValueChange = { v -> onUpdateBone(editingBone.id) { it.copy(rotationDeg = it.rotationDeg.copy(y = v)) } },
-            valueRange = -90f..90f,
-          )
-          TextButton(onClick = { onUpdateBone(editingBone.id) { it.copy(rotationDeg = Vec3.ZERO) } }) {
-            Text("Reset Rotation")
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            FilledTonalButton(
+              onClick = { onSnapBonePivotToPart(editingBone.id, activePart?.id) },
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(Icons.Outlined.MyLocation, null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Snap Joint Pivot")
+            }
+            OutlinedButton(onClick = { onUpdateBone(editingBone.id) { it.copy(rotationDeg = Vec3.ZERO) } }) {
+              Text("Reset Rot")
+            }
           }
+
+          Text("Rest Rotation X: ${editingBone.rotationDeg.x.roundToInt()}° • Y: ${editingBone.rotationDeg.y.roundToInt()}°", style = MaterialTheme.typography.labelSmall)
+          Slider(
+            value = editingBone.rotationDeg.x.coerceIn(-180f, 180f),
+            onValueChange = { v -> onUpdateBone(editingBone.id) { it.copy(rotationDeg = it.rotationDeg.copy(x = v)) } },
+            valueRange = -180f..180f,
+          )
+          Slider(
+            value = editingBone.rotationDeg.y.coerceIn(-180f, 180f),
+            onValueChange = { v -> onUpdateBone(editingBone.id) { it.copy(rotationDeg = it.rotationDeg.copy(y = v)) } },
+            valueRange = -180f..180f,
+          )
         }
       }
     }
 
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-      OutlinedTextField(
-        value = customBoneName,
-        onValueChange = { customBoneName = it },
-        label = { Text("Add Accessory/Custom Bone") },
-        singleLine = true,
-        modifier = Modifier.weight(1f),
-      )
-      FilledTonalButton(onClick = {
-        onAddCustomBone(customBoneName, BedrockBoneType.ACCESSORY)
-        customBoneName = ""
-      }) { Text("Add") }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+      Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Create New Wing / Wheel / Spike / Sword Joint Bone", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+          listOf(
+            BedrockBoneType.WING_LEFT,
+            BedrockBoneType.WING_RIGHT,
+            BedrockBoneType.WHEEL,
+            BedrockBoneType.SPIKE,
+            BedrockBoneType.SWORD,
+            BedrockBoneType.SHIELD,
+            BedrockBoneType.TAIL,
+            BedrockBoneType.CAPE,
+            BedrockBoneType.ACCESSORY,
+            BedrockBoneType.CUSTOM,
+          ).forEach { bType ->
+            FilterChip(
+              selected = selectedNewBoneType == bType,
+              onClick = {
+                selectedNewBoneType = bType
+                if (customBoneName.isBlank()) customBoneName = bType.id
+              },
+              label = { Text(bType.displayName) },
+            )
+          }
+        }
+        if (project.model.bones.isNotEmpty()) {
+          Text("Attach to Parent Bone:", style = MaterialTheme.typography.labelSmall)
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FilterChip(
+              selected = selectedNewParentId == null,
+              onClick = { selectedNewParentId = null },
+              label = { Text("Auto (${selectedNewBoneType.defaultParent ?: "root"})") },
+            )
+            project.model.bones.forEach { b ->
+              FilterChip(
+                selected = selectedNewParentId == b.id,
+                onClick = { selectedNewParentId = b.id },
+                label = { Text(b.name) },
+              )
+            }
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          OutlinedTextField(
+            value = customBoneName,
+            onValueChange = { customBoneName = it },
+            label = { Text("Joint / Bone Name") },
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          Button(
+            onClick = {
+              onAddCustomBone(customBoneName, selectedNewBoneType, selectedNewParentId)
+              customBoneName = ""
+            },
+            modifier = Modifier.testTag("create_child_bone_button"),
+          ) { Text("Create & Assign") }
+        }
+      }
     }
 
     rigIssues.forEach { issue ->
@@ -479,26 +579,129 @@ fun RiggingPanel(
   }
 }
 
+private enum class TextureUploadTarget {
+  ALL_SKIN,
+  SELECTED_PART,
+  SPECIFIC_MATERIAL,
+}
+
 @Composable
 fun TextureUvPanel(
   project: SkinProject,
+  selectedPartId: String?,
   standardSkin64: TextureAsset?,
   onToggleSlimModel: (Boolean) -> Unit,
   onUpdateProfile: (ConversionProfile) -> Unit,
+  onApplyTextureUri: (uri: Uri, targetPartId: String?, targetMaterialId: String?) -> Unit,
+  onFlipUvsVertical: (targetPartId: String?) -> Unit,
 ) {
   val issues = remember(project.model) { TextureAtlasBaker.inspectUvAndTextures(project.model) }
-  val previewTex = project.bakedAtlasTexture ?: project.model.textures.firstOrNull()
+  val activePart = project.model.parts.firstOrNull { it.id == selectedPartId } ?: project.model.parts.firstOrNull()
+  var pendingTarget by remember { mutableStateOf(TextureUploadTarget.ALL_SKIN) }
+  var pendingMaterialId by remember { mutableStateOf<String?>(null) }
+
+  val photoPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    if (uri != null) {
+      when (pendingTarget) {
+        TextureUploadTarget.ALL_SKIN -> onApplyTextureUri(uri, null, null)
+        TextureUploadTarget.SELECTED_PART -> onApplyTextureUri(uri, activePart?.id, null)
+        TextureUploadTarget.SPECIFIC_MATERIAL -> onApplyTextureUri(uri, null, pendingMaterialId)
+      }
+    }
+  }
+
+  val docImagePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) {
+      when (pendingTarget) {
+        TextureUploadTarget.ALL_SKIN -> onApplyTextureUri(uri, null, null)
+        TextureUploadTarget.SELECTED_PART -> onApplyTextureUri(uri, activePart?.id, null)
+        TextureUploadTarget.SPECIFIC_MATERIAL -> onApplyTextureUri(uri, null, pendingMaterialId)
+      }
+    }
+  }
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Upload & Apply Skin Texture", style = MaterialTheme.typography.titleSmall)
+        Text(
+          "Put a PNG/JPG texture onto your entire 3D skin or a single selected part (e.g., Roblox shirt/face atlas, wing texture, sword blade).",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          Button(
+            onClick = {
+              pendingTarget = TextureUploadTarget.ALL_SKIN
+              photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            modifier = Modifier.weight(1f).testTag("upload_texture_all_button"),
+          ) {
+            Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Put on Full Skin")
+          }
+          FilledTonalButton(
+            onClick = {
+              pendingTarget = TextureUploadTarget.SELECTED_PART
+              photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            enabled = activePart != null,
+            modifier = Modifier.weight(1f).testTag("upload_texture_part_button"),
+          ) {
+            Text(activePart?.let { "Put on ${it.name.take(10)}" } ?: "Selected Part")
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          OutlinedButton(
+            onClick = {
+              pendingTarget = TextureUploadTarget.ALL_SKIN
+              docImagePicker.launch(arrayOf("image/*"))
+            },
+            modifier = Modifier.weight(1f).testTag("browse_texture_file_button"),
+          ) {
+            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Browse Image File")
+          }
+          OutlinedButton(
+            onClick = { onFlipUvsVertical(null) },
+            modifier = Modifier.weight(1f).testTag("flip_uvs_v_button"),
+          ) {
+            Icon(Icons.Outlined.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Flip V UVs")
+          }
+        }
+      }
+    }
+
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
       Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Materials & Source Textures (${project.model.textures.size})", style = MaterialTheme.typography.titleSmall)
+        Text("Materials & Texture Links (${project.model.textures.size} loaded)", style = MaterialTheme.typography.titleSmall)
         project.model.materials.forEach { mat ->
-          Text(
-            "• ${mat.name} (${mat.alphaMode}) — ${if (mat.textureId != null) "Texture linked" else "Flat base color"}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          val linkedTex = project.model.textures.firstOrNull { it.id == mat.textureId }
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(mat.name, style = MaterialTheme.typography.bodyMedium)
+              Text(
+                if (linkedTex != null) "${linkedTex.name} (${linkedTex.width}x${linkedTex.height})" else "Flat base color (${mat.alphaMode})",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (linkedTex != null) AcidLime else WarmAmber,
+              )
+            }
+            OutlinedButton(onClick = {
+              pendingTarget = TextureUploadTarget.SPECIFIC_MATERIAL
+              pendingMaterialId = mat.id
+              docImagePicker.launch(arrayOf("image/*"))
+            }) {
+              Text("Assign PNG")
+            }
+          }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
           Text("Pixel-Art Nearest Filtering", style = MaterialTheme.typography.bodySmall)
@@ -514,8 +717,11 @@ fun TextureUvPanel(
       }
     }
 
-    if (previewTex != null) {
-      TexturePreviewCard(title = "Active / Baked Atlas (${previewTex.width}x${previewTex.height})", texture = previewTex)
+    project.bakedAtlasTexture?.let { baked ->
+      TexturePreviewCard(title = "Converted Cuboid Atlas (${baked.width}x${baked.height})", texture = baked)
+    }
+    project.model.textures.forEach { srcTex ->
+      TexturePreviewCard(title = "Model Texture: ${srcTex.name} (${srcTex.width}x${srcTex.height})", texture = srcTex)
     }
     if (standardSkin64 != null) {
       TexturePreviewCard(title = "Standard 64x64 Bedrock Skin Bake", texture = standardSkin64)
@@ -557,7 +763,7 @@ fun ConversionPanel(
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     HelperTipCard(
       title = "3D / 4D / 8D Quality Presets",
-      body = "These are MineSkin conversion presets (voxel density, atlas size, cuboid budget), NOT official Minecraft file formats.",
+      body = "Converts any OBJ/GLB mesh (15+ parts, wings, wheels, spikes, swords) into Minecraft Bedrock cuboid geometry + detailed surface-projected texture atlas.",
       accent = WarmAmber,
     )
 
@@ -587,6 +793,13 @@ fun ConversionPanel(
           },
           valueRange = 4f..20f,
         )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+          Text("Preserve Source Texture Details on Cuboids", style = MaterialTheme.typography.bodySmall)
+          Switch(
+            checked = profile.preserveSourceTextureDetails,
+            onCheckedChange = { onUpdateProfile(profile.copy(preserveSourceTextureDetails = it)) },
+          )
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
           Text("Greedy 3D Cuboid Merging", style = MaterialTheme.typography.bodySmall)
           Switch(

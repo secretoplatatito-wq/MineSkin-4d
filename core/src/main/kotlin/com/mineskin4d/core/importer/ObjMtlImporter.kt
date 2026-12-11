@@ -31,6 +31,7 @@ object ObjMtlImporter {
     objBytes: ByteArray,
     resourceResolver: ExternalResourceResolver = ExternalResourceResolver { null },
     fallbackImageDecoder: ImageBytesDecoder = ImageBytesDecoder { raw, _ -> PngCodec.decodeRgba(raw) },
+    companionTextures: List<Pair<String, ByteArray>> = emptyList(),
   ): ModelAsset {
     val diagnostics = mutableListOf<ImportDiagnostic>()
     val text = String(objBytes, Charsets.UTF_8)
@@ -43,14 +44,34 @@ object ObjMtlImporter {
     val textures = mutableListOf<TextureAsset>()
     val texturePathToId = mutableMapOf<String, String>()
 
-    fun loadMtl(mtlPath: String) {
+    fun decodeAndRegisterTexture(texName: String, texBytes: ByteArray, sourceRef: String?): String? {
+      val key = (sourceRef ?: texName).lowercase()
+      texturePathToId[key]?.let { return it }
+      val decoded = PngCodec.decodeRgba(texBytes) ?: fallbackImageDecoder.decode(texBytes, texName) ?: return null
+      val id = "tex_${textures.size}"
+      textures += TextureAsset(
+        id = id,
+        name = texName.substringAfterLast('/').substringAfterLast('\\'),
+        width = decoded.width,
+        height = decoded.height,
+        argbPixels = decoded.argbPixels,
+        sourceRelativePath = sourceRef ?: texName,
+        hasTransparency = decoded.hasTransparency,
+      )
+      texturePathToId[key] = id
+      return id
+    }
+
+    fun loadMtl(rawMtlRef: String) {
+      val mtlPath = rawMtlRef.trim().trim('"', '\'')
       val mtlBytes = resourceResolver.resolve(mtlPath)
+        ?: resourceResolver.resolve(mtlPath.substringAfterLast('/').substringAfterLast('\\'))
       if (mtlBytes == null) {
         diagnostics += ImportDiagnostic(
           ValidationSeverity.WARNING,
           "MISSING_MTL",
           "OBJ references material library '$mtlPath' which was not selected.",
-          "Select both .obj and .mtl/.png files or continue with a flat-color fallback.",
+          "Companion PNG/JPG textures will still be linked if available, or you can upload a texture in the Studio Texture tab.",
         )
         return
       }
@@ -101,36 +122,33 @@ object ObjMtlImporter {
             currentAlpha = ((1f - tr) * 255f).roundToInt().coerceIn(0, 255)
             if (tr > 0.01f) currentAlphaMode = "BLEND"
           }
-          "map_Kd" -> if (tokens.size >= 2) {
-            val texRef = tokens.drop(1).joinToString(" ")
-            val existingId = texturePathToId[texRef]
-            if (existingId != null) {
-              currentTexId = existingId
-            } else {
-              val texBytes = resourceResolver.resolve(texRef)
-                ?: resourceResolver.resolve(texRef.substringAfterLast('/').substringAfterLast('\\'))
-              if (texBytes == null) {
-                diagnostics += ImportDiagnostic(
-                  ValidationSeverity.WARNING,
-                  "MISSING_OBJ_TEXTURE",
-                  "This OBJ references a texture file ('$texRef') that was not selected. Locate the missing texture or continue with a flat-color fallback.",
-                )
+          "map_Kd", "map_kd", "map_Ka" -> if (tokens.size >= 2) {
+            val texRef = extractMtlTexturePath(tokens.drop(1))
+            if (texRef.isNotBlank()) {
+              val existingId = texturePathToId[texRef.lowercase()]
+              if (existingId != null) {
+                currentTexId = existingId
               } else {
-                val decoded = PngCodec.decodeRgba(texBytes) ?: fallbackImageDecoder.decode(texBytes, texRef)
-                if (decoded != null) {
-                  val id = "tex_${textures.size}"
-                  textures += TextureAsset(
-                    id = id,
-                    name = texRef.substringAfterLast('/').substringAfterLast('\\'),
-                    width = decoded.width,
-                    height = decoded.height,
-                    argbPixels = decoded.argbPixels,
-                    sourceRelativePath = texRef,
-                    hasTransparency = decoded.hasTransparency,
+                val baseName = texRef.substringAfterLast('/').substringAfterLast('\\')
+                val texBytes = resourceResolver.resolve(texRef)
+                  ?: resourceResolver.resolve(baseName)
+                  ?: companionTextures.firstOrNull { (cn, _) ->
+                    val cBase = cn.substringAfterLast('/').substringAfterLast('\\')
+                    cBase.equals(baseName, ignoreCase = true) ||
+                      cBase.substringBeforeLast('.').equals(baseName.substringBeforeLast('.'), ignoreCase = true)
+                  }?.second
+                if (texBytes == null) {
+                  diagnostics += ImportDiagnostic(
+                    ValidationSeverity.WARNING,
+                    "MISSING_OBJ_TEXTURE",
+                    "This OBJ references a texture file ('$texRef') that was not selected. You can attach it in the Studio Texture tab.",
                   )
-                  texturePathToId[texRef] = id
-                  currentTexId = id
-                  if (decoded.hasTransparency) currentAlphaMode = "MASK"
+                } else {
+                  val registeredId = decodeAndRegisterTexture(baseName, texBytes, texRef)
+                  if (registeredId != null) {
+                    currentTexId = registeredId
+                    if (textures.lastOrNull()?.hasTransparency == true) currentAlphaMode = "MASK"
+                  }
                 }
               }
             }
@@ -233,6 +251,36 @@ object ObjMtlImporter {
 
     if (materialsByName.isEmpty()) {
       materialsByName["default"] = MaterialAsset(id = "mat_default", name = "Default Material")
+    } else {
+      // Ensure every material referenced by a bucket exists even if usemtl name was missing from .mtl
+      for (b in buckets.values) {
+        if (b.materialName !in materialsByName) {
+          materialsByName[b.materialName] = MaterialAsset(
+            id = "mat_${materialsByName.size}",
+            name = b.materialName,
+          )
+        }
+      }
+    }
+
+    // Companion texture auto-binding fallback: if user picked PNG/JPG alongside OBJ without working MTL links
+    if (companionTextures.isNotEmpty()) {
+      val registeredCompanions = companionTextures.mapNotNull { (cName, cBytes) ->
+        decodeAndRegisterTexture(cName, cBytes, cName)?.let { cName to it }
+      }
+      if (registeredCompanions.isNotEmpty()) {
+        for ((matName, mat) in materialsByName.toMap()) {
+          if (mat.textureId == null) {
+            val matchedId = registeredCompanions.firstOrNull { (cName, _) ->
+              cName.substringBeforeLast('.').contains(matName, ignoreCase = true) ||
+                matName.contains(cName.substringBeforeLast('.'), ignoreCase = true)
+            }?.second ?: if (registeredCompanions.size == 1) registeredCompanions.first().second else null
+            if (matchedId != null) {
+              materialsByName[matName] = mat.copy(textureId = matchedId)
+            }
+          }
+        }
+      }
     }
 
     val parts = buckets.values.filter { it.triangles.isNotEmpty() }.mapIndexed { idx, bucket ->
@@ -288,5 +336,23 @@ object ObjMtlImporter {
       nodes = nodes,
       importReport = report,
     )
+  }
+
+  /** Strips standard MTL map options (-s, -o, -t, -bm, -clamp, -blendu, -blendv, etc.) and quotes. */
+  private fun extractMtlTexturePath(args: List<String>): String {
+    if (args.isEmpty()) return ""
+    var i = 0
+    while (i < args.size) {
+      val tok = args[i]
+      when (tok) {
+        "-s", "-o", "-t" -> i += 4 // option + 3 floats (x y z) — skip cautiously if fewer numbers
+        "-bm", "-mm" -> i += 2
+        "-blendu", "-blendv", "-clamp", "-cc", "-imfchan", "-type" -> i += 2
+        else -> {
+          return args.subList(i, args.size).joinToString(" ").trim().trim('"', '\'')
+        }
+      }
+    }
+    return args.last().trim().trim('"', '\'')
   }
 }

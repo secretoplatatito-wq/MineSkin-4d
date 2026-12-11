@@ -287,6 +287,18 @@ fun MineSkinAppShell(vm: MineSkinViewModel) {
                 onAssignPartToBone = vm::assignPartToBone,
                 onUpdateBone = vm::updateBone,
                 onAddCustomBone = vm::addCustomBone,
+                onSnapBonePivotToPart = vm::snapBonePivotToPart,
+                onDeleteBone = vm::deleteBone,
+                onSetAnimationMode = vm::setAnimationMode,
+                onSetDefaultMinecraftAnim = vm::setDefaultMinecraftAnim,
+                onAutoPopulateCustomClip = { triggerHaptic(); vm.autoPopulateCustomClip() },
+                onUpsertTrack = vm::upsertBoneAnimationTrack,
+                onRecordKeyframe = { boneId, t, rot -> triggerHaptic(); vm.addBoneKeyframe(boneId, t, rot) },
+                onAddParticle = { boneId, preset, name -> triggerHaptic(); vm.addParticleAttachment(boneId, preset, name) },
+                onUpdateParticle = vm::updateParticleAttachment,
+                onRemoveParticle = vm::removeParticleAttachment,
+                onApplyTextureUri = vm::applyTextureFromUri,
+                onFlipUvsVertical = { partId -> triggerHaptic(); vm.flipUvsVertical(partId) },
                 onToggleSlimModel = vm::toggleSlimModel,
                 onUpdateProfile = vm::updateConversionProfile,
                 onRunConversion = { triggerHaptic(); vm.bakeAtlasAndConvert() },
@@ -315,6 +327,8 @@ fun MineSkinAppShell(vm: MineSkinViewModel) {
                     FixTarget.OUTLINER -> { vm.setEditorTab(EditorTab.OUTLINER); navController.popBackStack() }
                     FixTarget.SEGMENTATION -> { vm.setEditorTab(EditorTab.SEGMENT); navController.popBackStack() }
                     FixTarget.RIGGING -> { vm.setEditorTab(EditorTab.RIG); navController.popBackStack() }
+                    FixTarget.ANIMATION -> { vm.setEditorTab(EditorTab.ANIM); navController.popBackStack() }
+                    FixTarget.PARTICLES -> { vm.setEditorTab(EditorTab.PARTICLES); navController.popBackStack() }
                     FixTarget.TEXTURE_UV -> { vm.setEditorTab(EditorTab.TEXTURE); navController.popBackStack() }
                     FixTarget.CONVERSION -> { vm.setEditorTab(EditorTab.CONVERT); navController.popBackStack() }
                     FixTarget.COMPATIBILITY -> navController.navigate(Routes.COMPATIBILITY)

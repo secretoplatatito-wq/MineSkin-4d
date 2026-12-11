@@ -310,12 +310,41 @@ object MeshSegmenter {
     val totalW = modelBounds.size.x.coerceAtLeast(0.01f)
     val relCenterY = (pb.center.y - modelBounds.min.y) / totalH
     val relCenterX = (pb.center.x - modelBounds.center.x) / (totalW * 0.5f)
+    val relCenterZ = (pb.center.z - modelBounds.center.z) / modelBounds.size.z.coerceAtLeast(0.01f)
     val nameLower = part.name.lowercase()
 
-    // Check explicit part name hints first, then spatial region
+    // Check explicit part & accessory name hints first, then spatial & silhouette heuristics
     return when {
-      "head" in nameLower || "visor" in nameLower || "helmet" in nameLower ->
+      "wing" in nameLower || "feather" in nameLower || "jetpack" in nameLower ->
+        if (relCenterX >= 0f || "left" in nameLower || "_l" in nameLower) {
+          PartSuggestion(BedrockBoneType.WING_LEFT, "Accessory Heuristic (Wing)", "Left wing/jetpack part anchored to upper back.")
+        } else {
+          PartSuggestion(BedrockBoneType.WING_RIGHT, "Accessory Heuristic (Wing)", "Right wing/jetpack part anchored to upper back.")
+        }
+      "wheel" in nameLower || "tire" in nameLower || "tyre" in nameLower || "rim" in nameLower || "rotor" in nameLower ->
+        PartSuggestion(BedrockBoneType.WHEEL, "Mechanical Heuristic (Wheel)", "Wheel/rotor detected for 360° axle rotation.")
+      "spike" in nameLower || "horn" in nameLower || "thorn" in nameLower || "fin" in nameLower || "claw" in nameLower ->
+        PartSuggestion(BedrockBoneType.SPIKE, "Accessory Heuristic (Spike)", "Spike/horn part detected; can pulse or attach to armor.")
+      "sword" in nameLower || "blade" in nameLower || "katana" in nameLower || "weapon" in nameLower || "axe" in nameLower || "staff" in nameLower || "gun" in nameLower || "handle" in nameLower ->
+        PartSuggestion(BedrockBoneType.SWORD, "Equipment Heuristic (Weapon)", "Weapon/sword part parented cleanly to rightArm.")
+      "shield" in nameLower || "buckler" in nameLower ->
+        PartSuggestion(BedrockBoneType.SHIELD, "Equipment Heuristic (Shield)", "Offhand shield parented cleanly to leftArm.")
+      "tail" in nameLower ->
+        PartSuggestion(BedrockBoneType.TAIL, "Accessory Heuristic (Tail)", "Tail part anchored to lower torso/body.")
+      "cape" in nameLower || "cloak" in nameLower || "scarf" in nameLower ->
+        PartSuggestion(BedrockBoneType.CAPE, "Accessory Heuristic (Cape)", "Cape/cloak part anchored to upper back.")
+      "head" in nameLower || "visor" in nameLower || "helmet" in nameLower || "hair" in nameLower || "face" in nameLower || "hat" in nameLower ->
         PartSuggestion(BedrockBoneType.HEAD, "Heuristic (Name + Upper Bounds)", "Part name and upper position match Head.")
+      "rightarm" in nameLower || "right_arm" in nameLower || "rarm" in nameLower || ("right" in nameLower && "arm" in nameLower) || ("right" in nameLower && "hand" in nameLower) ->
+        PartSuggestion(BedrockBoneType.RIGHT_ARM, "Name Heuristic", "Part name matches Right Arm.")
+      "leftarm" in nameLower || "left_arm" in nameLower || "larm" in nameLower || ("left" in nameLower && "arm" in nameLower) || ("left" in nameLower && "hand" in nameLower) ->
+        PartSuggestion(BedrockBoneType.LEFT_ARM, "Name Heuristic", "Part name matches Left Arm.")
+      "rightleg" in nameLower || "right_leg" in nameLower || "rleg" in nameLower || ("right" in nameLower && ("leg" in nameLower || "foot" in nameLower || "boot" in nameLower)) ->
+        PartSuggestion(BedrockBoneType.RIGHT_LEG, "Name Heuristic", "Part name matches Right Leg.")
+      "leftleg" in nameLower || "left_leg" in nameLower || "lleg" in nameLower || ("left" in nameLower && ("leg" in nameLower || "foot" in nameLower || "boot" in nameLower)) ->
+        PartSuggestion(BedrockBoneType.LEFT_LEG, "Name Heuristic", "Part name matches Left Leg.")
+      "torso" in nameLower || "chest" in nameLower || "upperbody" in nameLower || "lowerbody" in nameLower ->
+        PartSuggestion(BedrockBoneType.BODY, "Name Heuristic", "Part name matches Torso/Body.")
       relCenterY > 0.76f && abs(relCenterX) < 0.35f ->
         PartSuggestion(BedrockBoneType.HEAD, "Spatial Suggestion", "Located in top 24% centered region.")
       relCenterY < 0.44f && relCenterX < -0.05f ->
@@ -326,10 +355,16 @@ object MeshSegmenter {
         PartSuggestion(BedrockBoneType.RIGHT_ARM, "Spatial Suggestion", "Located on outer -X side at torso height.")
       relCenterY in 0.38f..0.82f && relCenterX > 0.45f ->
         PartSuggestion(BedrockBoneType.LEFT_ARM, "Spatial Suggestion", "Located on outer +X side at torso height.")
+      relCenterY in 0.45f..0.85f && relCenterZ < -0.35f && abs(relCenterX) > 0.25f ->
+        if (relCenterX >= 0f) {
+          PartSuggestion(BedrockBoneType.WING_LEFT, "Back-Wing Spatial Suggestion", "Rear upper offset suggests Left Wing/Back accessory.")
+        } else {
+          PartSuggestion(BedrockBoneType.WING_RIGHT, "Back-Wing Spatial Suggestion", "Rear upper offset suggests Right Wing/Back accessory.")
+        }
       relCenterY in 0.42f..0.78f && abs(relCenterX) <= 0.45f ->
         PartSuggestion(BedrockBoneType.BODY, "Spatial Suggestion", "Centered at torso elevation.")
       else ->
-        PartSuggestion(BedrockBoneType.ACCESSORY, "Spatial Suggestion", "Ambiguous spatial bounds; verify manually.")
+        PartSuggestion(BedrockBoneType.ACCESSORY, "Spatial Suggestion", "Extra/accessory part; auto-child bone recommended.")
     }
   }
 
