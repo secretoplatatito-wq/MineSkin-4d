@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -48,6 +51,22 @@ jobs:
           name: mineskin-4d-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Attach Debug APK to beta Release (on main push or manual dispatch)
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/*.apk mineskin-4d-debug.apk
+          if gh release view beta >/dev/null 2>&1; then
+            gh release upload beta mineskin-4d-debug.apk --clobber
+          else
+            gh release create beta mineskin-4d-debug.apk \
+              --title "MineSkin 4D Beta (CI Debug APK)" \
+              --notes "Latest CI-verified debug APK built from main." \
+              --prerelease
+          fi
+          rm -f mineskin-4d-debug.apk
 
       - name: Build Signed Release APK (only when signing secrets are configured)
         id: release_build
