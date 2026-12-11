@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,11 +55,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -69,14 +76,18 @@ import com.example.ui.theme.DeepLimeContainer
 import com.example.ui.theme.DeepVioletContainer
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.SkyCyan
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
   projects: List<ProjectMetaEntity>,
+  thumbnailLookup: (String) -> File? = { null },
   onOpenImport: () -> Unit,
   onCreateStarterTemplate: (rigged: Boolean) -> Unit,
   onOpenProject: (String) -> Unit,
@@ -201,6 +212,7 @@ fun DashboardScreen(
           items(filtered, key = { it.id }) { proj ->
             ProjectCard(
               project = proj,
+              thumbnailFile = thumbnailLookup(proj.id),
               onOpen = { onOpenProject(proj.id) },
               onRename = {
                 renameTarget = proj
@@ -259,11 +271,11 @@ private fun QuickActionHeroCard(
     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PillBadge("NEW PROJECT", DeepVioletContainer, ElectricViolet)
-        PillBadge("GLB • OBJ • GEO • BBMODEL", DeepCyanContainer, SkyCyan)
+        PillBadge("GLB • OBJ • ZIP • MCPACK • PNG", DeepCyanContainer, SkyCyan)
       }
       Text("Start a Model Conversion", style = MaterialTheme.typography.titleLarge)
       Text(
-        "Import your own 3D mesh via Android's document picker, or load a built-in starter template to test bone rigging and single-mesh cutting.",
+        "Import your own 3D mesh, .mcpack/.zip bundle, or 64x64 skin PNG via Android's document picker, or load a starter template.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -273,7 +285,7 @@ private fun QuickActionHeroCard(
       ) {
         Icon(Icons.Outlined.FolderOpen, contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text("Import 3D Model (.glb / .obj / .bbmodel / .geo.json)")
+        Text("Import Model / Pack / Skin")
       }
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         FilledTonalButton(
@@ -296,6 +308,7 @@ private fun QuickActionHeroCard(
 @Composable
 private fun ProjectCard(
   project: ProjectMetaEntity,
+  thumbnailFile: File?,
   onOpen: () -> Unit,
   onRename: () -> Unit,
   onDuplicate: () -> Unit,
@@ -305,6 +318,13 @@ private fun ProjectCard(
   var menuExpanded by remember { mutableStateOf(false) }
   val dateStr = remember(project.updatedAtEpochMs) {
     SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(project.updatedAtEpochMs))
+  }
+  val thumbBitmap by produceState<Bitmap?>(initialValue = null, project.id, project.updatedAtEpochMs, thumbnailFile?.absolutePath) {
+    value = withContext(Dispatchers.IO) {
+      if (thumbnailFile != null && thumbnailFile.exists()) {
+        BitmapFactory.decodeFile(thumbnailFile.absolutePath)
+      } else null
+    }
   }
 
   Card(
@@ -322,10 +342,21 @@ private fun ProjectCard(
       Surface(
         color = DeepVioletContainer,
         shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.size(52.dp),
+        modifier = Modifier.size(56.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
-          Icon(Icons.Outlined.ViewInAr, contentDescription = null, tint = ElectricViolet)
+          val bmp = thumbBitmap
+          if (bmp != null) {
+            Image(
+              bitmap = bmp.asImageBitmap(),
+              contentDescription = "${project.name} 3D preview",
+              filterQuality = FilterQuality.None,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+          } else {
+            Icon(Icons.Outlined.ViewInAr, contentDescription = null, tint = ElectricViolet)
+          }
         }
       }
       Spacer(Modifier.width(12.dp))

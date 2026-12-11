@@ -29,6 +29,8 @@ enum class PosePreviewMode(val label: String) {
   REST("Rest Pose"),
   IDLE("Idle Breathe"),
   WALK("Walk Cycle"),
+  RUN("Run Cycle"),
+  JUMP("Jump"),
   ARM_SWING("Arm Swing"),
 }
 
@@ -304,6 +306,8 @@ object RigEngine {
       PosePreviewMode.REST -> MinecraftDefaultAnimation.REST
       PosePreviewMode.IDLE -> MinecraftDefaultAnimation.IDLE
       PosePreviewMode.WALK -> MinecraftDefaultAnimation.WALK
+      PosePreviewMode.RUN -> MinecraftDefaultAnimation.RUN
+      PosePreviewMode.JUMP -> MinecraftDefaultAnimation.JUMP
       PosePreviewMode.ARM_SWING -> MinecraftDefaultAnimation.ARM_SWING
     }
     return evaluateMinecraftDefaultTransforms(bones, mapped, phaseSeconds)
@@ -358,6 +362,35 @@ object RigEngine {
             BedrockBoneType.WING_RIGHT -> Vec3(0f, -12f - sin(phaseSeconds * 5.0f) * 6f, 0f)
             BedrockBoneType.WHEEL -> Vec3((phaseSeconds * 180f) % 360f, 0f, 0f)
             BedrockBoneType.CAPE, BedrockBoneType.TAIL -> Vec3(14f + sin(phaseSeconds * 5.0f) * 6f, 0f, 0f)
+            else -> Vec3.ZERO
+          }
+        }
+        MinecraftDefaultAnimation.RUN -> {
+          val swing = sin(phaseSeconds * 9.5f) * 58f
+          when (bone.targetBedrockBone) {
+            BedrockBoneType.BODY -> Vec3(14f, 0f, 0f)
+            BedrockBoneType.RIGHT_ARM -> Vec3(swing, 0f, -8f)
+            BedrockBoneType.LEFT_ARM -> Vec3(-swing, 0f, 8f)
+            BedrockBoneType.RIGHT_LEG -> Vec3(-swing * 1.05f, 0f, 0f)
+            BedrockBoneType.LEFT_LEG -> Vec3(swing * 1.05f, 0f, 0f)
+            BedrockBoneType.HEAD -> Vec3(-8f, sin(phaseSeconds * 4.5f) * 5f, 0f)
+            BedrockBoneType.WING_LEFT -> Vec3(0f, 22f + sin(phaseSeconds * 9.5f) * 14f, 0f)
+            BedrockBoneType.WING_RIGHT -> Vec3(0f, -22f - sin(phaseSeconds * 9.5f) * 14f, 0f)
+            BedrockBoneType.WHEEL -> Vec3((phaseSeconds * 360f) % 360f, 0f, 0f)
+            BedrockBoneType.CAPE, BedrockBoneType.TAIL -> Vec3(28f + sin(phaseSeconds * 9.5f) * 10f, 0f, 0f)
+            else -> Vec3.ZERO
+          }
+        }
+        MinecraftDefaultAnimation.JUMP -> {
+          val apex = abs(sin(phaseSeconds * 3.8f))
+          when (bone.targetBedrockBone) {
+            BedrockBoneType.RIGHT_ARM -> Vec3(-18f - apex * 95f, 0f, -16f)
+            BedrockBoneType.LEFT_ARM -> Vec3(-18f - apex * 95f, 0f, 16f)
+            BedrockBoneType.RIGHT_LEG -> Vec3(-12f - apex * 24f, 0f, 0f)
+            BedrockBoneType.LEFT_LEG -> Vec3(10f + apex * 20f, 0f, 0f)
+            BedrockBoneType.WING_LEFT -> Vec3(0f, 15f + apex * 32f, 12f)
+            BedrockBoneType.WING_RIGHT -> Vec3(0f, -15f - apex * 32f, -12f)
+            BedrockBoneType.CAPE, BedrockBoneType.TAIL -> Vec3(24f + apex * 22f, 0f, 0f)
             else -> Vec3.ZERO
           }
         }

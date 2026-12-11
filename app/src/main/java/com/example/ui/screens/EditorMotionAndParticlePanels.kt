@@ -71,8 +71,10 @@ fun AnimationWorkbenchPanel(
   project: SkinProject,
   animationPlaying: Boolean,
   animationSpeed: Float,
+  manualAnimTimeSec: Float?,
   onTogglePlaying: (Boolean) -> Unit,
   onSetSpeed: (Float) -> Unit,
+  onSetManualAnimTime: (Float?) -> Unit,
   onSetAnimationMode: (AnimationMode) -> Unit,
   onSetDefaultMinecraftAnim: (MinecraftDefaultAnimation) -> Unit,
   onAutoPopulateCustomClip: () -> Unit,
@@ -82,6 +84,10 @@ fun AnimationWorkbenchPanel(
   val bones = project.model.bones
   var selectedBoneId by remember(bones.size) { mutableStateOf(bones.firstOrNull()?.id) }
   var keyframeTimeSec by remember { mutableFloatStateOf(0f) }
+  val activeClip = project.customAnimations.firstOrNull { it.id == project.activeCustomAnimationId }
+    ?: project.customAnimations.firstOrNull()
+  val timelineMax = (activeClip?.lengthSec ?: 2.0f).coerceAtLeast(0.5f)
+  val scrubVal = (manualAnimTimeSec ?: 0f).coerceIn(0f, timelineMax)
 
   Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
@@ -105,7 +111,11 @@ fun AnimationWorkbenchPanel(
           }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          FilledTonalButton(onClick = { onTogglePlaying(!animationPlaying) }) {
+          FilledTonalButton(onClick = {
+            val nextPlay = !animationPlaying
+            if (nextPlay) onSetManualAnimTime(null)
+            onTogglePlaying(nextPlay)
+          }) {
             Icon(
               if (animationPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
               contentDescription = if (animationPlaying) "Pause" else "Play",
@@ -122,13 +132,40 @@ fun AnimationWorkbenchPanel(
             )
           }
         }
+        Column {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text(
+              if (manualAnimTimeSec != null) "Timeline Scrub: ${"%.2f".format(scrubVal)}s / ${"%.1f".format(timelineMax)}s"
+              else "Timeline Scrubber (drag to inspect frame)",
+              style = MaterialTheme.typography.labelSmall,
+              color = if (manualAnimTimeSec != null) SkyCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (manualAnimTimeSec != null) {
+              OutlinedButton(onClick = {
+                onSetManualAnimTime(null)
+                onTogglePlaying(true)
+              }) {
+                Text("Resume Loop", style = MaterialTheme.typography.labelSmall)
+              }
+            }
+          }
+          Slider(
+            value = scrubVal,
+            onValueChange = { t ->
+              onTogglePlaying(false)
+              onSetManualAnimTime(t)
+              keyframeTimeSec = t
+            },
+            valueRange = 0f..timelineMax,
+          )
+        }
       }
     }
 
     if (project.animationMode == AnimationMode.MINECRAFT_DEFAULT) {
       HelperTipCard(
         title = "Minecraft Normal Player Animations",
-        body = "Default skins use standard Minecraft animations (Idle, Walk, Attack, Sneak, Wing Glide). Switch to Custom Animation above to animate wings, wheels, spikes, or swords with custom tracks.",
+        body = "Default skins use standard Minecraft animations (Idle, Walk, Run, Jump, Attack, Sneak, Wing Glide). Switch to Custom Animation above to animate wings, wheels, spikes, or swords with custom tracks.",
       )
       Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -163,8 +200,6 @@ fun AnimationWorkbenchPanel(
       if (bones.isEmpty()) {
         Text("No skeleton bones yet. Run Guided Auto-Rig in the Rig tab first.", style = MaterialTheme.typography.bodySmall)
       } else {
-        val activeClip = project.customAnimations.firstOrNull { it.id == project.activeCustomAnimationId }
-          ?: project.customAnimations.firstOrNull()
         val editBone = bones.firstOrNull { it.id == selectedBoneId } ?: bones.first()
         val currentTrack = activeClip?.tracks?.firstOrNull { it.boneId == editBone.id }
           ?: BoneAnimationTrack(boneId = editBone.id)

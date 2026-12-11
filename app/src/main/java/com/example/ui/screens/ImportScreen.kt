@@ -121,11 +121,13 @@ fun ImportScreen(
         ) {
           Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Verified Supported Formats", style = MaterialTheme.typography.titleMedium)
-            FormatRow(SourceFormat.GLB.label, "Preferred self-contained meshes, PBR base colors, textures, and skin joints.")
-            FormatRow(SourceFormat.GLTF.label, "Select the .gltf along with its .bin and texture PNG/JPG files together.")
+            FormatRow(SourceFormat.GLB.label, "Preferred self-contained meshes, PBR base colors, textures, skin joints, and glTF animations.")
+            FormatRow(SourceFormat.GLTF.label, "Select the .gltf along with its .bin and texture PNG/JPG files together (includes skeletal animations).")
             FormatRow(SourceFormat.OBJ.label, "Multi-select .obj + PNG/JPG textures (and optional .mtl) together, or apply textures later inside the Texture tab. Supports 15+ part meshes with auto joint bones.")
             FormatRow(SourceFormat.BEDROCK_GEO.label, "Inspect and round-trip Bedrock 1.12+ / 1.26.40 cube geometries.")
             FormatRow(SourceFormat.BLOCKBENCH.label, "Reads .bbmodel outliner bone groups, cubes, and embedded PNG textures.")
+            FormatRow(SourceFormat.ZIP.label, "Opens MineSkin Route C bundles (full state restore), Bedrock .mcpack archives, or zipped OBJ/GLB + texture sets.")
+            FormatRow(SourceFormat.IMAGE.label, "Maps a 64x64 skin PNG or character image onto a rigged humanoid ready for 3D/4D editing.")
           }
         }
 

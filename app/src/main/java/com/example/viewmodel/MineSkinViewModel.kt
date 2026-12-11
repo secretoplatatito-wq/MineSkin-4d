@@ -26,6 +26,8 @@ import com.mineskin4d.core.importer.GlbGltfImporter
 import com.mineskin4d.core.importer.ImageBytesDecoder
 import com.mineskin4d.core.importer.ObjMtlImporter
 import com.mineskin4d.core.importer.StarterTemplates
+import com.mineskin4d.core.importer.ZipArchiveImporter
+import com.mineskin4d.core.importer.ZipImportResult
 import com.mineskin4d.core.model.AnimationMode
 import com.mineskin4d.core.model.BedrockBoneType
 import com.mineskin4d.core.model.BedrockTestReport
@@ -58,6 +60,7 @@ import com.mineskin4d.core.segmentation.CutPlane
 import com.mineskin4d.core.segmentation.CutPreviewResult
 import com.mineskin4d.core.segmentation.MeshSegmenter
 import com.mineskin4d.core.texture.DecodedImage
+import com.mineskin4d.core.texture.PngCodec
 import com.mineskin4d.core.texture.TextureAtlasBaker
 import com.mineskin4d.core.validation.PackageValidator
 import kotlinx.coroutines.CancellationException
@@ -323,7 +326,9 @@ class MineSkinViewModel(application: Application) : AndroidViewModel(application
 
         val primary = loadedFiles.firstOrNull { (name, _) ->
           val low = name.lowercase()
-          low.endsWith(".glb") || low.endsWith(".gltf") || low.endsWith(".obj") || low.endsWith(".bbmodel") || low.endsWith(".json")
+          low.endsWith(".zip") || low.endsWith(".mcpack") ||
+            low.endsWith(".glb") || low.endsWith(".gltf") ||
+            low.endsWith(".obj") || low.endsWith(".bbmodel") || low.endsWith(".json")
         } ?: loadedFiles.first()
 
         val resolver = ExternalResourceResolver { relUri ->
@@ -337,46 +342,142 @@ class MineSkinViewModel(application: Application) : AndroidViewModel(application
         }
 
         _activeTask.value = ActiveTaskProgress("Importing 3D Assets", "Parsing ${primary.first}...", 0.55f)
-        val parsed = withContext(Dispatchers.Default) {
+        val now = System.currentTimeMillis()
+        var preservedSourceMap: Map<String, ByteArray> = loadedFiles.toMap()
+
+        val project = withContext(Dispatchers.Default) {
           val low = primary.first.lowercase()
-          val rawModel = when {
-            low.endsWith(".glb") || low.endsWith(".gltf") ->
-              GlbGltfImporter.importBytes(primary.first, primary.second, resolver, androidImageDecoder)
-            low.endsWith(".obj") ->
-              ObjMtlImporter.importBytes(
-                fileName = primary.first,
-                objBytes = primary.second,
-                resourceResolver = resolver,
-                fallbackImageDecoder = androidImageDecoder,
-                companionTextures = companionImageFiles,
+          when {
+            low.endsWith(".zip") || low.endsWith(".mcpack") -> {
+              when (val res = ZipArchiveImporter.importBytes(primary.first, primary.second, androidImageDecoder)) {
+                is ZipImportResult.RestoredProject -> {
+                  preservedSourceMap = res.extractedFiles
+                  res.project.copy(
+                    id = UUID.randomUUID().toString(),
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now,
+                  )
+                }
+                is ZipImportResult.ImportedModel -> {
+                  preservedSourceMap = res.extractedFiles
+                  val norm = SceneNormalizer.normalizeToPlayerScale(res.model)
+                  SkinProject(
+                    id = UUID.randomUUID().toString(),
+                    name = norm.name.ifBlank { "Imported Archive" },
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now,
+                    status = if (norm.bones.isNotEmpty()) ProjectStatus.RIGGED else ProjectStatus.DRAFT,
+                    model = norm,
+                    conversionProfile = ConversionProfile.forPreset(preferences.value.defaultPreset),
+                    animationMode = if (res.extractedAnimations.isNotEmpty()) AnimationMode.CUSTOM else AnimationMode.MINECRAFT_DEFAULT,
+                    customAnimations = res.extractedAnimations,
+                    activeCustomAnimationId = res.extractedAnimations.firstOrNull()?.id,
+                  )
+                }
+              }
+            }
+            low.endsWith(".glb") || low.endsWith(".gltf") -> {
+              val glbRes = GlbGltfImporter.importBytesWithAnimations(primary.first, primary.second, resolver, androidImageDecoder)
+              val norm = SceneNormalizer.normalizeToPlayerScale(glbRes.model)
+              SkinProject(
+                id = UUID.randomUUID().toString(),
+                name = norm.name.ifBlank { "Imported Model" },
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+                status = if (norm.bones.isNotEmpty()) ProjectStatus.RIGGED else ProjectStatus.DRAFT,
+                model = norm,
+                conversionProfile = ConversionProfile.forPreset(preferences.value.defaultPreset),
+                animationMode = if (glbRes.animations.isNotEmpty()) AnimationMode.CUSTOM else AnimationMode.MINECRAFT_DEFAULT,
+                customAnimations = glbRes.animations,
+                activeCustomAnimationId = glbRes.animations.firstOrNull()?.id,
               )
-            low.endsWith(".bbmodel") ->
-              BlockbenchImporter.importBytes(primary.first, primary.second)
+            }
+            low.endsWith(".obj") -> {
+              val norm = SceneNormalizer.normalizeToPlayerScale(
+                ObjMtlImporter.importBytes(
+                  fileName = primary.first,
+                  objBytes = primary.second,
+                  resourceResolver = resolver,
+                  fallbackImageDecoder = androidImageDecoder,
+                  companionTextures = companionImageFiles,
+                )
+              )
+              SkinProject(
+                id = UUID.randomUUID().toString(),
+                name = norm.name.ifBlank { "Imported OBJ" },
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+                status = if (norm.bones.isNotEmpty()) ProjectStatus.RIGGED else ProjectStatus.DRAFT,
+                model = norm,
+                conversionProfile = ConversionProfile.forPreset(preferences.value.defaultPreset),
+              )
+            }
+            low.endsWith(".bbmodel") -> {
+              val norm = SceneNormalizer.normalizeToPlayerScale(
+                BlockbenchImporter.importBytes(primary.first, primary.second)
+              )
+              SkinProject(
+                id = UUID.randomUUID().toString(),
+                name = norm.name.ifBlank { "Imported Blockbench" },
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+                status = if (norm.bones.isNotEmpty()) ProjectStatus.RIGGED else ProjectStatus.DRAFT,
+                model = norm,
+                conversionProfile = ConversionProfile.forPreset(preferences.value.defaultPreset),
+              )
+            }
             low.endsWith(".json") -> {
               val companionTex = companionImageFiles.firstOrNull()?.let { (n, b) ->
                 androidImageDecoder.decode(b, n)?.let { d ->
                   TextureAsset("tex_companion", n, d.width, d.height, d.argbPixels, n, d.hasTransparency)
                 }
               }
-              BedrockGeometryImporter.importBytes(primary.first, primary.second, companionTex)
+              val norm = SceneNormalizer.normalizeToPlayerScale(
+                BedrockGeometryImporter.importBytes(primary.first, primary.second, companionTex)
+              )
+              SkinProject(
+                id = UUID.randomUUID().toString(),
+                name = norm.name.ifBlank { "Imported Bedrock Geo" },
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+                status = if (norm.bones.isNotEmpty()) ProjectStatus.RIGGED else ProjectStatus.DRAFT,
+                model = norm,
+                conversionProfile = ConversionProfile.forPreset(preferences.value.defaultPreset),
+              )
             }
-            else -> throw IllegalArgumentException("Unsupported format '${primary.first}'. Supported: .glb, .gltf, .obj, .geo.json, .bbmodel.")
+            low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".webp") -> {
+              val decoded = androidImageDecoder.decode(primary.second, primary.first)
+                ?: throw IllegalArgumentException("Could not decode image '${primary.first}'.")
+              val tex = TextureAsset(
+                id = "tex_${UUID.randomUUID().toString().take(8)}",
+                name = primary.first,
+                width = decoded.width,
+                height = decoded.height,
+                argbPixels = decoded.argbPixels,
+                sourceRelativePath = primary.first,
+                hasTransparency = decoded.hasTransparency,
+              )
+              val humanoid = SceneNormalizer.normalizeToPlayerScale(
+                StarterTemplates.createTexturedHumanoid(tex)
+              )
+              SkinProject(
+                id = UUID.randomUUID().toString(),
+                name = humanoid.name.ifBlank { "Imported Skin" },
+                createdAtEpochMs = now,
+                updatedAtEpochMs = now,
+                status = ProjectStatus.RIGGED,
+                model = humanoid,
+                conversionProfile = ConversionProfile.forPreset(preferences.value.defaultPreset),
+              )
+            }
+            else -> throw IllegalArgumentException(
+              "Unsupported format '${primary.first}'. Supported: .glb, .gltf, .obj, .mtl, .bbmodel, .geo.json, .zip, .mcpack, .png, .jpg."
+            )
           }
-          SceneNormalizer.normalizeToPlayerScale(rawModel)
         }
 
         _activeTask.value = ActiveTaskProgress("Importing 3D Assets", "Saving local workspace snapshot...", 0.85f)
-        val now = System.currentTimeMillis()
-        val project = SkinProject(
-          id = UUID.randomUUID().toString(),
-          name = parsed.name.ifBlank { "Imported Model" },
-          createdAtEpochMs = now,
-          updatedAtEpochMs = now,
-          status = if (parsed.bones.isNotEmpty()) ProjectStatus.RIGGED else ProjectStatus.DRAFT,
-          model = parsed,
-          conversionProfile = ConversionProfile.forPreset(preferences.value.defaultPreset),
-        )
-        projectRepo.saveProject(project, loadedFiles.toMap())
+        projectRepo.saveProject(project, preservedSourceMap)
         openLoadedProject(project)
         _importDiagnosticProject.value = project
         _activeTask.value = null
@@ -757,6 +858,74 @@ class MineSkinViewModel(application: Application) : AndroidViewModel(application
     commitModelEdit(nextModel)
     _bannerMessage.value = if (targetPartId != null) "Flipped V UVs on selected part." else "Flipped V UVs on all parts."
   }
+
+  fun transformPartUvs(
+    targetPartId: String?,
+    offsetU: Float,
+    offsetV: Float,
+    scaleU: Float,
+    scaleV: Float,
+    rotateDeg: Float,
+  ) {
+    val proj = _currentProject.value ?: return
+    val nextModel = TextureAtlasBaker.transformPartUvs(
+      model = proj.model,
+      targetPartId = targetPartId,
+      offsetU = offsetU,
+      offsetV = offsetV,
+      scaleU = scaleU,
+      scaleV = scaleV,
+      rotateDeg = rotateDeg,
+    )
+    commitModelEdit(nextModel)
+    _bannerMessage.value = if (targetPartId != null) "Transformed UVs on selected part." else "Transformed UVs on entire model."
+  }
+
+  fun paintTexturePixel(
+    textureId: String?,
+    normX: Float,
+    normY: Float,
+    argb: Int,
+    brushRadiusPx: Int = 1,
+    commitSave: Boolean = true,
+  ) {
+    val proj = _currentProject.value ?: return
+    val nextModel = TextureAtlasBaker.paintTexturePixel(
+      model = proj.model,
+      textureId = textureId,
+      normX = normX,
+      normY = normY,
+      argb = argb,
+      brushRadiusPx = brushRadiusPx,
+    )
+    if (commitSave) {
+      commitModelEdit(nextModel)
+    } else {
+      val updated = proj.copy(model = nextModel, updatedAtEpochMs = System.currentTimeMillis())
+      _currentProject.value = updated
+      _previewStandardSkin64.value = TextureAtlasBaker.bakeStandardSkin64x64(nextModel, updated.slimModel)
+    }
+  }
+
+  fun exportTexturePngToSafUri(texture: TextureAsset, uri: Uri) {
+    viewModelScope.launch {
+      try {
+        val bytes = withContext(Dispatchers.Default) {
+          PngCodec.encodeRgba(texture.width, texture.height, texture.argbPixels)
+        }
+        withContext(Dispatchers.IO) {
+          getApplication<Application>().contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+        }
+        _bannerMessage.value = "Exported PNG '${texture.name}' (${texture.width}x${texture.height})."
+        soundEngine.play(SoundCue.EXPORT_COMPLETE, preferences.value)
+      } catch (e: Exception) {
+        _bannerMessage.value = "PNG export failed: ${e.message}"
+        soundEngine.play(SoundCue.WARNING_ERROR, preferences.value)
+      }
+    }
+  }
+
+  fun getProjectThumbnailFile(projectId: String): File = projectRepo.getThumbnailFile(projectId)
 
   // --- Animation & Custom Particle Emitters ---
 

@@ -10,12 +10,15 @@ import com.mineskin4d.core.model.TextureAsset
 import com.mineskin4d.core.model.ValidationIssue
 import com.mineskin4d.core.model.ValidationSeverity
 import com.mineskin4d.core.model.Vec2
+import com.mineskin4d.core.model.Vec3
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class AtlasTileRect(
@@ -436,5 +439,196 @@ object TextureAtlasBaker {
       v.copy(uv = Vec2(u.coerceIn(0f, 1f), vv.coerceIn(0f, 1f)))
     }
     return part.copy(vertices = mapped)
+  }
+
+  /**
+   * Repositions, scales, or rotates UV coordinates around (0.5, 0.5) on [targetPartId] or all parts.
+   */
+  fun transformPartUvs(
+    model: ModelAsset,
+    targetPartId: String? = null,
+    offsetU: Float = 0f,
+    offsetV: Float = 0f,
+    scaleU: Float = 1f,
+    scaleV: Float = 1f,
+    rotateDeg: Float = 0f,
+  ): ModelAsset {
+    val rad = Math.toRadians(rotateDeg.toDouble())
+    val c = cos(rad).toFloat()
+    val s = sin(rad).toFloat()
+    val su = scaleU.coerceIn(0.1f, 8f)
+    val sv = scaleV.coerceIn(0.1f, 8f)
+
+    val updatedParts = model.parts.map { part ->
+      if (targetPartId != null && part.id != targetPartId) return@map part
+      val nextVerts = part.vertices.map { v ->
+        val du = (v.uv.u - 0.5f) * su
+        val dv = (v.uv.v - 0.5f) * sv
+        val ru = du * c - dv * s + 0.5f + offsetU
+        val rv = du * s + dv * c + 0.5f + offsetV
+        v.copy(uv = Vec2(ru, rv))
+      }
+      part.copy(vertices = nextVerts)
+    }
+    return model.copy(parts = updatedParts)
+  }
+
+  /**
+   * Paints a circular brush stroke in normalized UV space ([0..1]) onto [textureId].
+   * Creates a default 64x64 texture if none exists yet so users can paint right away.
+   */
+  fun paintTexturePixel(
+    model: ModelAsset,
+    textureId: String?,
+    normX: Float,
+    normY: Float,
+    argb: Int,
+    brushRadiusPx: Int = 1,
+  ): ModelAsset {
+    val targetTex = model.textures.firstOrNull { it.id == textureId } ?: model.textures.firstOrNull()
+    if (targetTex == null) {
+      val blank = TextureAsset(
+        id = "tex_painted_canvas",
+        name = "painted_skin_64.png",
+        width = 64,
+        height = 64,
+        argbPixels = IntArray(64 * 64) { 0xFFD9DFF2.toInt() },
+      )
+      val attached = applyTextureToModel(model, blank)
+      return paintTexturePixel(attached, blank.id, normX, normY, argb, brushRadiusPx)
+    }
+
+    val pxCopy = targetTex.argbPixels.copyOf()
+    val cx = (normX.coerceIn(0f, 0.9999f) * targetTex.width).toInt()
+    val cy = (normY.coerceIn(0f, 0.9999f) * targetTex.height).toInt()
+    val r = (brushRadiusPx - 1).coerceIn(0, 8)
+    var hasAlpha = targetTex.hasTransparency || (((argb ushr 24) and 0xFF) < 255)
+
+    for (dy in -r..r) {
+      for (dx in -r..r) {
+        if (dx * dx + dy * dy <= r * r + r) {
+          val tx = cx + dx
+          val ty = cy + dy
+          if (tx in 0 until targetTex.width && ty in 0 until targetTex.height) {
+            pxCopy[ty * targetTex.width + tx] = argb
+          }
+        }
+      }
+    }
+    if (!hasAlpha) {
+      hasAlpha = pxCopy.any { ((it ushr 24) and 0xFF) < 255 }
+    }
+
+    val updatedTex = targetTex.copy(argbPixels = pxCopy, hasTransparency = hasAlpha)
+    val updatedTextures = model.textures.map { if (it.id == targetTex.id) updatedTex else it }
+    return model.copy(textures = updatedTextures)
+  }
+
+  /**
+   * Renders an isometric shaded ARGB thumbnail bitmap (`size x size`) of [model] purely in Kotlin
+   * so project cards can display crisp model previews on Android & Desktop without an active GL context.
+   */
+  fun renderModelThumbnail(model: ModelAsset, size: Int = 128): IntArray {
+    val w = size.coerceIn(32, 256)
+    val h = w
+    val pixels = IntArray(w * h)
+    val zBuf = FloatArray(w * h) { Float.POSITIVE_INFINITY }
+
+    // Subtle dark gradient studio background
+    for (y in 0 until h) {
+      val t = y.toFloat() / h.toFloat()
+      val r = (14 + (1f - t) * 12).toInt()
+      val g = (16 + (1f - t) * 14).toInt()
+      val b = (28 + (1f - t) * 24).toInt()
+      val rowColor = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+      for (x in 0 until w) {
+        pixels[y * w + x] = rowColor
+      }
+    }
+
+    val bounds = model.bounds
+    if (!bounds.isValid) return pixels
+    val center = bounds.center
+    val maxExtent = max(bounds.size.x, max(bounds.size.y, bounds.size.z)).coerceAtLeast(0.4f)
+    val scale = (w * 0.72f) / maxExtent
+
+    val yaw = Math.toRadians(34.0)
+    val pitch = Math.toRadians(20.0)
+    val cosY = cos(yaw).toFloat()
+    val sinY = sin(yaw).toFloat()
+    val cosP = cos(pitch).toFloat()
+    val sinP = sin(pitch).toFloat()
+    val lightDir = Vec3(0.45f, 0.85f, 0.55f).normalized()
+
+    fun projectPoint(p: Vec3): Vec3 {
+      val dx = p.x - center.x
+      val dy = p.y - center.y
+      val dz = p.z - center.z
+      val x1 = dx * cosY - dz * sinY
+      val z1 = dx * sinY + dz * cosY
+      val y2 = dy * cosP - z1 * sinP
+      val z2 = dy * sinP + z1 * cosP
+      return Vec3(w * 0.5f + x1 * scale, h * 0.52f - y2 * scale, -z2)
+    }
+
+    val matsById = model.materials.associateBy { it.id }
+    val texById = model.textures.associateBy { it.id }
+
+    for (part in model.parts) {
+      if (!part.visible) continue
+      val mat = matsById[part.materialId]
+      val tex = mat?.textureId?.let { texById[it] }
+      val fallbackArgb = mat?.baseColorArgb ?: part.previewTintArgb
+
+      for (tri in part.triangles) {
+        val v0 = part.vertices[tri.i0]
+        val v1 = part.vertices[tri.i1]
+        val v2 = part.vertices[tri.i2]
+        val s0 = projectPoint(v0.position)
+        val s1 = projectPoint(v1.position)
+        val s2 = projectPoint(v2.position)
+
+        val area = (s1.x - s0.x) * (s2.y - s0.y) - (s2.x - s0.x) * (s1.y - s0.y)
+        if (abs(area) < 0.01f) continue
+
+        val minX = floor(min(s0.x, min(s1.x, s2.x)).toDouble()).toInt().coerceIn(0, w - 1)
+        val maxX = ceil(max(s0.x, max(s1.x, s2.x)).toDouble()).toInt().coerceIn(0, w - 1)
+        val minY = floor(min(s0.y, min(s1.y, s2.y)).toDouble()).toInt().coerceIn(0, h - 1)
+        val maxY = ceil(max(s0.y, max(s1.y, s2.y)).toDouble()).toInt().coerceIn(0, h - 1)
+
+        val faceNorm = (v1.position - v0.position).cross(v2.position - v0.position).normalized()
+        val diff = max(0f, faceNorm.dot(lightDir)) * 0.65f
+        val shade = (0.42f + diff).coerceIn(0.35f, 1.12f)
+        val invArea = 1f / area
+
+        for (py in minY..maxY) {
+          val pYf = py + 0.5f
+          for (px in minX..maxX) {
+            val pXf = px + 0.5f
+            val w0 = ((s1.x - pXf) * (s2.y - pYf) - (s2.x - pXf) * (s1.y - pYf)) * invArea
+            val w1 = ((s2.x - pXf) * (s0.y - pYf) - (s0.x - pXf) * (s2.y - pYf)) * invArea
+            val w2 = 1f - w0 - w1
+            if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) continue
+
+            val depth = s0.z * w0 + s1.z * w1 + s2.z * w2
+            val idx = py * w + px
+            if (depth < zBuf[idx]) {
+              val baseCol = if (tex != null) {
+                val u = v0.uv.u * w0 + v1.uv.u * w1 + v2.uv.u * w2
+                val v = v0.uv.v * w0 + v1.uv.v * w1 + v2.uv.v * w2
+                sampleTexture(tex, u, v, nearest = true)
+              } else fallbackArgb
+              if (((baseCol ushr 24) and 0xFF) < 20) continue
+              zBuf[idx] = depth
+              val rr = (((baseCol ushr 16) and 0xFF) * shade).toInt().coerceIn(0, 255)
+              val gg = (((baseCol ushr 8) and 0xFF) * shade).toInt().coerceIn(0, 255)
+              val bb = ((baseCol and 0xFF) * shade).toInt().coerceIn(0, 255)
+              pixels[idx] = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
+            }
+          }
+        }
+      }
+    }
+    return pixels
   }
 }

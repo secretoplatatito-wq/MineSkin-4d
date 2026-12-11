@@ -129,6 +129,9 @@ fun EditorStudioScreen(
   onRemoveParticle: (String) -> Unit,
   onApplyTextureUri: (Uri, String?, String?) -> Unit,
   onFlipUvsVertical: (String?) -> Unit,
+  onTransformUvs: (String?, Float, Float, Float, Float, Float) -> Unit,
+  onPaintTexturePixel: (String?, Float, Float, Int, Int, Boolean) -> Unit,
+  onExportTexturePng: (TextureAsset, Uri) -> Unit,
   onToggleSlimModel: (Boolean) -> Unit,
   onUpdateProfile: (ConversionProfile) -> Unit,
   onRunConversion: () -> Unit,
@@ -276,11 +279,18 @@ fun EditorStudioScreen(
               OverlayChip("Wire", displayOptions.showWireframe) { displayOptions = displayOptions.copy(showWireframe = !displayOptions.showWireframe) }
               OverlayChip("Bones", displayOptions.showBones) { displayOptions = displayOptions.copy(showBones = !displayOptions.showBones) }
               OverlayChip("Tex", displayOptions.showTextures) { displayOptions = displayOptions.copy(showTextures = !displayOptions.showTextures) }
+              OverlayChip("UV", displayOptions.showUvOverlay) { displayOptions = displayOptions.copy(showUvOverlay = !displayOptions.showUvOverlay) }
               OverlayChip("Particles", displayOptions.showParticles) { displayOptions = displayOptions.copy(showParticles = !displayOptions.showParticles) }
               OverlayChip(
                 if (displayOptions.animationPlaying) "Pause" else "Play",
                 displayOptions.animationPlaying,
-              ) { displayOptions = displayOptions.copy(animationPlaying = !displayOptions.animationPlaying) }
+              ) {
+                val nextPlay = !displayOptions.animationPlaying
+                displayOptions = displayOptions.copy(
+                  animationPlaying = nextPlay,
+                  manualAnimTimeSec = if (nextPlay) null else displayOptions.manualAnimTimeSec,
+                )
+              }
               OverlayChip("Box", displayOptions.showBoundingBox) { displayOptions = displayOptions.copy(showBoundingBox = !displayOptions.showBoundingBox) }
               OverlayChip("Norm", displayOptions.showNormals) { displayOptions = displayOptions.copy(showNormals = !displayOptions.showNormals) }
               OverlayChip("Grid", displayOptions.showGrid) { displayOptions = displayOptions.copy(showGrid = !displayOptions.showGrid) }
@@ -379,8 +389,15 @@ fun EditorStudioScreen(
                   project = project,
                   animationPlaying = displayOptions.animationPlaying,
                   animationSpeed = displayOptions.animationSpeed,
-                  onTogglePlaying = { playing -> displayOptions = displayOptions.copy(animationPlaying = playing) },
+                  manualAnimTimeSec = displayOptions.manualAnimTimeSec,
+                  onTogglePlaying = { playing ->
+                    displayOptions = displayOptions.copy(
+                      animationPlaying = playing,
+                      manualAnimTimeSec = if (playing) null else displayOptions.manualAnimTimeSec,
+                    )
+                  },
                   onSetSpeed = { speed -> displayOptions = displayOptions.copy(animationSpeed = speed) },
+                  onSetManualAnimTime = { t -> displayOptions = displayOptions.copy(manualAnimTimeSec = t) },
                   onSetAnimationMode = onSetAnimationMode,
                   onSetDefaultMinecraftAnim = onSetDefaultMinecraftAnim,
                   onAutoPopulateCustomClip = onAutoPopulateCustomClip,
@@ -401,6 +418,9 @@ fun EditorStudioScreen(
                   onUpdateProfile = onUpdateProfile,
                   onApplyTextureUri = onApplyTextureUri,
                   onFlipUvsVertical = onFlipUvsVertical,
+                  onTransformUvs = onTransformUvs,
+                  onPaintTexturePixel = onPaintTexturePixel,
+                  onExportTexturePng = onExportTexturePng,
                 )
                 EditorTab.CONVERT -> ConversionPanel(
                   project = project,

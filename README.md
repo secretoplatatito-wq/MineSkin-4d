@@ -56,12 +56,12 @@ Many downloaded or exported character models arrive as **one fused mesh**, makin
 
 ## Studio Workflow
 
-1. **Import & Inspect (`ImportScreen`)** — Pick `.glb`, `.gltf`, `.obj` (+ `.mtl`/textures), Bedrock `.geo.json`, or Blockbench `.bbmodel` files via Android Storage Access Framework (zero broad storage permissions), or start from built-in templates (**Iron Sentinel** / **Single-Mesh Mascot**).
-2. **3D OpenGL ES 2.0 Viewport (`ViewportGLView`)** — Orbit, pan, pinch-zoom, switch Perspective/Orthographic, toggle Wireframe / Bones / Bounding Boxes / Normals / Grid / Textures, and tap directly on triangles/parts via raycasting.
+1. **Import & Inspect (`ImportScreen`)** — Pick `.glb`, `.gltf` (including animations), `.obj` (+ `.mtl`/textures), `.geo.json`, `.bbmodel`, `.zip`/`.mcpack` archives (including restorable Route C bundles), or `.png`/`.jpg` skin images via Android SAF, or launch built-in starter templates (**Iron Sentinel** / **Single-Mesh Mascot**).
+2. **3D OpenGL ES 2.0 & Desktop Viewports (`ViewportGLView` / `desktop/`)** — Orbit, pan, zoom, switch Perspective/Orthographic, toggle Solid / Textured / Wireframe / UV Visualization / Bones / Bounding Boxes / Normals / Grid, and click/tap directly on parts or triangles.
 3. **Mesh Segmentation (`MeshSegmenter`)** — Split fused meshes via **Connected Components**, **Material Separation**, **Interactive Triangle Brush / Flood Selection**, **Live Cut-Plane Slicing** (with optional planar hole caps), **X-Symmetry Mirroring**, and **Spatial Part Suggestions** (explicitly non-binding heuristics).
-4. **Rigging & Pivots (`RigEngine`)** — Map separated pieces to Bedrock humanoid bones (`root`, `body`, `head`, `rightArm`, `leftArm`, `rightLeg`, `leftLeg`, `accessory`, or custom bones), edit numeric pivots, detect cycles/duplicate IDs, and test **Rest / Idle / Walk / Arm Swing** forward kinematics.
-5. **Texture & UV Workspace (`TextureAtlasBaker`)** — Inspect out-of-range UVs and alpha pixels, bake power-of-two RGBA atlases, or bake official `64x64` standard humanoid skins.
-6. **Bedrock Geometry Conversion (`BedrockConverter`)** — Choose **Standard / 3D**, **Enhanced / 4D**, **Advanced / 8D**, or **Custom** presets (explicitly MineSkin complexity profiles, not official Mojang formats). Performs deterministic triangle voxelization + 3D greedy cuboid merging into cube-based geometry (never deprecated `poly_mesh`) and lets you compare **Original vs Converted** in 3D.
+4. **Rigging, Animations & Particles (`RigEngine`)** — Map separated pieces to Bedrock humanoid or custom bones (`wing`, `wheel`, `spike`, `sword`, `tail`, `cape`), edit numeric pivots, preview **Rest / Idle / Walk / Run / Jump / Attack**, build custom keyframe tracks with timeline scrubbing, and attach live 3D particle emitters.
+5. **Texture & UV Workspace (`TextureAtlasBaker`)** — Preview live UV wireframes overlaid on textures, apply UV Offset/Scale/Rotate/Flip-V transforms, paint pixels directly with brush size + alpha eraser controls, and export standalone PNGs for both your model texture and standard `64x64` skin bake.
+6. **Bedrock Geometry Conversion (`BedrockConverter`)** — Choose **Standard / 3D**, **Enhanced / 4D**, **Advanced / 8D**, or full **Custom** presets (voxel density, cube budget, atlas resolution, color merge threshold, surface detail relief, schema version, auto-optimize-to-budget). Performs deterministic triangle voxelization + 3D greedy cuboid merging into cube-based geometry (never deprecated `poly_mesh`) with live 3D project thumbnails.
 7. **Pre-Export Validation & Compatibility (`PackageValidator` & `CompatibilityEngine`)** — Verifies JSON syntax, manifest module types, UUID uniqueness, PNG headers, ZIP path safety, bone/cube budgets, and Bedrock version notes before writing `.mcpack` or `.zip`.
 
 ---
@@ -72,18 +72,20 @@ Many downloaded or exported character models arrive as **one fused mesh**, makin
 
 | Format | Extensions | Status | Parser Implementation |
 | :--- | :--- | :--- | :--- |
-| **glTF 2.0 / GLB** | `.glb`, `.gltf` | First-Class | `GlbGltfImporter.kt` (binary + embedded/linked images, skins, node transforms) |
+| **glTF 2.0 / GLB** | `.glb`, `.gltf` | First-Class | `GlbGltfImporter.kt` (binary + embedded/linked images, skins, node transforms, animations) |
 | **Wavefront OBJ + MTL** | `.obj`, `.mtl`, `.png`/`.jpg` | Supported | `ObjMtlImporter.kt` (multi-file SAF resolution, UV/normal/material preservation) |
 | **Bedrock Geometry JSON** | `.geo.json`, `.json` | Supported | `BedrockGeometryImporter.kt` (`1.12.0+` bones, pivots, cubes, box & per-face UVs) |
 | **Blockbench Project** | `.bbmodel` | Supported | `BlockbenchImporter.kt` (elements, outliner groups, pivots, rotations, embedded PNGs) |
+| **Archives & Bundles** | `.zip`, `.mcpack` | Supported | `ZipArchiveImporter.kt` (restores Route C `project.json` or extracts `.glb`/`.obj`/`.bbmodel`/`.geo.json`/PNG) |
+| **Skin & Texture Images** | `.png`, `.jpg`, `.webp` | Supported | `StarterTemplates.kt` (`createTexturedHumanoid`: maps 64x64 skins or images to rigged humanoid) |
 
 ### Export Routes (Distinct & Truthful)
 
 | Route | Extension | Status | What It Produces |
 | :--- | :--- | :--- | :--- |
 | **Route A: Standard Bedrock Skin Pack** | `.mcpack` | Official Route | `manifest.json` (`skin_pack`), `skins.json` (`geometry.humanoid.custom` / `customSlim` ONLY), baked `64x64` skin PNG, `texts/en_US.lang`. |
-| **Route B: Custom Player Resource Pack** | `.mcpack` | **EXPERIMENTAL** | `manifest.json` (`resources`), cube-based `models/entity/player.geo.json`, `entity/player.entity.json` (`minecraft:player` override), baked RGBA atlas, `texts/en_US.lang`, `MINESKIN_README_EXPERIMENTAL.txt`. |
-| **Route C: Source Project Bundle** | `.zip` | Archive / Backup | `project.json` (versioned schema), converted `.geo.json`, baked atlas PNG, and optional source files (excluded unless user opts in). |
+| **Route B: Custom Player Resource Pack** | `.mcpack` | **EXPERIMENTAL** | `manifest.json` (`resources`), cube-based `models/entity/player.geo.json`, `entity/player.entity.json` (`minecraft:player` override), baked RGBA atlas, custom animations/particles, `texts/en_US.lang`, `MINESKIN_README_EXPERIMENTAL.txt`. |
+| **Route C: Source Project Bundle** | `.zip` | Archive / Backup | Restorable `project.json` (versioned schema), metadata JSONs, converted `.geo.json`, baked atlas & `64x64` skin PNGs, and optional source files (excluded unless user opts in). |
 
 ---
 

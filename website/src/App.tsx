@@ -106,9 +106,9 @@ export function App() {
               for Minecraft Bedrock
             </h1>
             <p className="hero-subtitle">
-              Import user-provided GLB, OBJ, Bedrock JSON, or Blockbench models on Android. Split
-              single-mesh figures into real articulated limbs, map humanoid bones, bake RGBA atlases,
-              and export verified packages with zero cache-hacking or hidden restrictions.
+              Import user-provided GLB, OBJ, Bedrock JSON, Blockbench, ZIP/MCPACK, or skin PNG files
+              on Android. Split single-mesh figures into articulated limbs, paint UVs, rig custom
+              animations, and export verified packages with zero cache-hacking.
             </p>
 
             <div className="hero-actions">

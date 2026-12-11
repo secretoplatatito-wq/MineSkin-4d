@@ -219,6 +219,7 @@ fun MineSkinAppShell(vm: MineSkinViewModel) {
             composable(Routes.DASHBOARD) {
               DashboardScreen(
                 projects = projects,
+                thumbnailLookup = vm::getProjectThumbnailFile,
                 onOpenImport = { navController.navigate(Routes.IMPORT) },
                 onCreateStarterTemplate = { rigged ->
                   triggerHaptic()
@@ -299,6 +300,12 @@ fun MineSkinAppShell(vm: MineSkinViewModel) {
                 onRemoveParticle = vm::removeParticleAttachment,
                 onApplyTextureUri = vm::applyTextureFromUri,
                 onFlipUvsVertical = { partId -> triggerHaptic(); vm.flipUvsVertical(partId) },
+                onTransformUvs = { partId, ou, ov, su, sv, rot ->
+                  triggerHaptic()
+                  vm.transformPartUvs(partId, ou, ov, su, sv, rot)
+                },
+                onPaintTexturePixel = vm::paintTexturePixel,
+                onExportTexturePng = vm::exportTexturePngToSafUri,
                 onToggleSlimModel = vm::toggleSlimModel,
                 onUpdateProfile = vm::updateConversionProfile,
                 onRunConversion = { triggerHaptic(); vm.bakeAtlasAndConvert() },

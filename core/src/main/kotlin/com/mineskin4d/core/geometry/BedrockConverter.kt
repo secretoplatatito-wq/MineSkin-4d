@@ -59,6 +59,48 @@ object BedrockConverter {
     val normalized = SceneNormalizer.normalizeToPlayerScale(sourceModel)
     val (riggedModel, _) = RigEngine.autoGuidedRig(normalized)
 
+    var activeProfile = profile
+    if (profile.optimizeToBudget) {
+      var stepRes = profile.voxelResolutionPerUnit.coerceIn(4, 24)
+      var stepQuant = profile.colorQuantizeStep.coerceIn(8, 64)
+      var attempt = convertOnce(riggedModel, activeProfile, identifier, stepRes, stepQuant)
+      var iterations = 0
+      while (attempt.geometry.totalCubes > profile.maxRecommendedCubes && iterations < 5 && (stepRes > 4 || stepQuant < 48 || !activeProfile.greedyCubeMerge)) {
+        iterations++
+        if (!activeProfile.greedyCubeMerge) {
+          activeProfile = activeProfile.copy(greedyCubeMerge = true)
+        } else if (stepRes > 5) {
+          stepRes = (stepRes - 2).coerceAtLeast(4)
+        } else {
+          stepQuant = (stepQuant + 12).coerceAtMost(64)
+        }
+        attempt = convertOnce(riggedModel, activeProfile, identifier, stepRes, stepQuant)
+      }
+      if (iterations > 0) {
+        val extraWarn = "Auto-optimized conversion in $iterations pass(es) (voxel density $stepRes/m, merge step $stepQuant) to target budget ${profile.maxRecommendedCubes} cubes."
+        return attempt.copy(
+          report = attempt.report.copy(warnings = listOf(extraWarn) + attempt.report.warnings),
+        )
+      }
+      return attempt
+    }
+
+    return convertOnce(
+      riggedModel = riggedModel,
+      profile = activeProfile,
+      identifier = identifier,
+      resOverride = activeProfile.voxelResolutionPerUnit.coerceIn(4, 24),
+      quantOverride = activeProfile.colorQuantizeStep.coerceIn(4, 64),
+    )
+  }
+
+  private fun convertOnce(
+    riggedModel: ModelAsset,
+    profile: ConversionProfile,
+    identifier: String,
+    resOverride: Int,
+    quantOverride: Int,
+  ): ConversionOutput {
     val bonesById = riggedModel.bones.associateBy { it.id }
     val partsByBoneId = riggedModel.parts.filter { it.visible }.groupBy { part ->
       val bId = part.assignedBoneId
@@ -68,16 +110,17 @@ object BedrockConverter {
     }
 
     val pxScale = profile.unitScaleToBedrockPixels
-    val resPerUnit = profile.voxelResolutionPerUnit.coerceIn(4, 24)
+    val resPerUnit = resOverride.coerceIn(4, 24)
     val voxelStepMeters = 1f / resPerUnit.toFloat()
     val voxelSizePx = voxelStepMeters * pxScale
+    val qStep = quantOverride.coerceIn(4, 64)
+    val qHalf = qStep / 2
 
     val paletteColors = linkedMapOf<Int, Int>() // quantized ARGB -> palette index
     fun registerColor(argb: Int): Int {
-      // Quantize to 5-bit per channel so similar pixels merge cleanly into cuboids
-      val r = (((argb ushr 16) and 0xFF) / 16) * 16 + 8
-      val g = (((argb ushr 8) and 0xFF) / 16) * 16 + 8
-      val b = ((argb and 0xFF) / 16) * 16 + 8
+      val r = (((argb ushr 16) and 0xFF) / qStep) * qStep + qHalf
+      val g = (((argb ushr 8) and 0xFF) / qStep) * qStep + qHalf
+      val b = ((argb and 0xFF) / qStep) * qStep + qHalf
       val q = (0xFF shl 24) or (r.coerceIn(0, 255) shl 16) or (g.coerceIn(0, 255) shl 8) or b.coerceIn(0, 255)
       return paletteColors.getOrPut(q) { paletteColors.size }
     }
@@ -172,11 +215,17 @@ object BedrockConverter {
     // Decide whether to allocate high-detail per-face texture patches or 8x8 color-palette tiles
     val faceNames = listOf("north", "south", "east", "west", "up", "down")
     val totalFaceCount = (totalOutputCuboids * faceNames.size).coerceAtLeast(1)
+    val maxCapPatch = when (profile.surfaceDetailLevel.coerceIn(0, 3)) {
+      0 -> 0
+      1 -> 2
+      2 -> 4
+      else -> 8
+    }
     val patchPx = when {
-      !profile.preserveSourceTextureDetails || !hasAnySourceTexture -> 0
-      totalFaceCount <= (texSize / 8) * (texSize / 8) -> 8
-      totalFaceCount <= (texSize / 4) * (texSize / 4) -> 4
-      totalFaceCount <= (texSize / 2) * (texSize / 2) -> 2
+      maxCapPatch == 0 || !profile.preserveSourceTextureDetails || !hasAnySourceTexture -> 0
+      maxCapPatch >= 8 && totalFaceCount <= (texSize / 8) * (texSize / 8) -> 8
+      maxCapPatch >= 4 && totalFaceCount <= (texSize / 4) * (texSize / 4) -> 4
+      maxCapPatch >= 2 && totalFaceCount <= (texSize / 2) * (texSize / 2) -> 2
       else -> 0
     }
 
@@ -349,7 +398,7 @@ object BedrockConverter {
 
     val hash = computeDeterministicHash(geometry, bakedTexture)
     val report = ConversionReport(
-      sourceTriangles = sourceModel.totalTriangles,
+      sourceTriangles = riggedModel.totalTriangles,
       outputCubes = totalCubes,
       outputBones = bedrockBones.size,
       textureWidth = texSize,

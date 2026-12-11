@@ -48,10 +48,12 @@ data class ViewportDisplayOptions(
   val showBoundingBox: Boolean = false,
   val showNormals: Boolean = false,
   val showTextures: Boolean = true,
+  val showUvOverlay: Boolean = false,
   val showBones: Boolean = true,
   val showParticles: Boolean = true,
   val animationPlaying: Boolean = true,
   val animationSpeed: Float = 1.0f,
+  val manualAnimTimeSec: Float? = null,
   val orthographic: Boolean = false,
   val poseMode: PosePreviewMode = PosePreviewMode.REST,
   val cutPlanePreview: CutPlane? = null,
@@ -255,6 +257,7 @@ class MineSkinGLRenderer(
   private var useTexLoc = 0
   private var texLoc = 0
   private var lightEnabledLoc = 0
+  private var uvModeLoc = 0
 
   private val projMatrix = FloatArray(16)
   private val viewMatrix = FloatArray(16)
@@ -311,12 +314,22 @@ class MineSkinGLRenderer(
       uniform vec4 uColor;
       uniform float uUseTex;
       uniform float uLightEnabled;
+      uniform float uUvMode;
       uniform sampler2D uTex;
       varying vec3 vNormal;
       varying vec2 vUv;
       void main() {
         vec4 base = uColor;
-        if (uUseTex > 0.5) {
+        if (uUvMode > 0.5) {
+          float fu = fract(vUv.x);
+          float fv = fract(vUv.y);
+          float gridU = step(0.92, fract(vUv.x * 16.0));
+          float gridV = step(0.92, fract(vUv.y * 16.0));
+          float checker = mod(floor(vUv.x * 8.0) + floor(vUv.y * 8.0), 2.0);
+          vec3 uvCol = mix(vec3(fu, fv, 0.35), vec3(0.95, 0.98, 1.0), max(gridU, gridV) * 0.65);
+          uvCol *= (0.82 + checker * 0.18);
+          base = vec4(uvCol, 1.0);
+        } else if (uUseTex > 0.5) {
           vec4 texCol = texture2D(uTex, vUv);
           if (texCol.a < 0.05) discard;
           base = texCol * uColor;
@@ -344,6 +357,7 @@ class MineSkinGLRenderer(
     useTexLoc = GLES20.glGetUniformLocation(program, "uUseTex")
     texLoc = GLES20.glGetUniformLocation(program, "uTex")
     lightEnabledLoc = GLES20.glGetUniformLocation(program, "uLightEnabled")
+    uvModeLoc = GLES20.glGetUniformLocation(program, "uUvMode")
 
     buildGridAndAxes()
     texturesDirty = true
@@ -405,11 +419,13 @@ class MineSkinGLRenderer(
 
     if (model != null) {
       val elapsedSec = ((System.nanoTime() - startTimeNs) / 1_000_000_000f) * options.animationSpeed
-      val tSec = if (options.animationPlaying) {
-        pausedAnimTimeSec = elapsedSec
-        elapsedSec
-      } else {
-        pausedAnimTimeSec
+      val tSec = when {
+        options.animationPlaying -> {
+          pausedAnimTimeSec = elapsedSec
+          elapsedSec
+        }
+        options.manualAnimTimeSec != null -> options.manualAnimTimeSec!!
+        else -> pausedAnimTimeSec
       }
       val proj = sceneProject
       val boneTransforms = if (model.bones.isNotEmpty()) {
@@ -484,8 +500,9 @@ class MineSkinGLRenderer(
     GLES20.glUniformMatrix4fv(mvpLoc, 1, false, mvp, 0)
     GLES20.glUniformMatrix4fv(modelLoc, 1, false, modelMat, 0)
     GLES20.glUniform1f(lightEnabledLoc, 1f)
+    GLES20.glUniform1f(uvModeLoc, if (options.showUvOverlay) 1f else 0f)
 
-    if (options.showTextures && texId != null) {
+    if (!options.showUvOverlay && options.showTextures && texId != null) {
       GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
       GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
       GLES20.glUniform1i(texLoc, 0)
@@ -532,6 +549,7 @@ class MineSkinGLRenderer(
           }
         }
         val selBuf = toFloatBuffer(selData)
+        GLES20.glUniform1f(uvModeLoc, 0f)
         GLES20.glUniform1f(useTexLoc, 0f)
         GLES20.glUniform1f(lightEnabledLoc, 0f)
         GLES20.glUniform4f(colorLoc, 0.64f, 0.90f, 0.21f, 0.58f)
@@ -560,6 +578,7 @@ class MineSkinGLRenderer(
         }
       }
       val lineBuf = toFloatBuffer(lineData)
+      GLES20.glUniform1f(uvModeLoc, 0f)
       GLES20.glUniform1f(useTexLoc, 0f)
       GLES20.glUniform1f(lightEnabledLoc, 0f)
       if (isSelectedPart) {
@@ -748,6 +767,7 @@ class MineSkinGLRenderer(
     Matrix.multiplyMM(mvp, 0, vpMatrix, 0, modelMat, 0)
     GLES20.glUniformMatrix4fv(mvpLoc, 1, false, mvp, 0)
     GLES20.glUniformMatrix4fv(modelLoc, 1, false, modelMat, 0)
+    GLES20.glUniform1f(uvModeLoc, 0f)
     GLES20.glUniform1f(useTexLoc, 0f)
     GLES20.glUniform1f(lightEnabledLoc, 0f)
     GLES20.glUniform4f(colorLoc, r, g, b, a)

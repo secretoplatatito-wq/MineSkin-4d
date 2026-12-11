@@ -306,9 +306,11 @@ data class SceneNode(
 enum class SourceFormat(val label: String, val extensions: List<String>) {
   GLB("glTF Binary (.glb)", listOf("glb")),
   GLTF("glTF 2.0 (.gltf)", listOf("gltf")),
-  OBJ("Wavefront OBJ (.obj)", listOf("obj")),
+  OBJ("Wavefront OBJ (.obj + .mtl)", listOf("obj")),
   BEDROCK_GEO("Bedrock Geometry (.geo.json)", listOf("json", "geo.json")),
   BLOCKBENCH("Blockbench (.bbmodel)", listOf("bbmodel")),
+  ZIP("Project / Resource Archive (.zip / .mcpack)", listOf("zip", "mcpack")),
+  IMAGE("Skin Texture (.png / .jpg)", listOf("png", "jpg", "jpeg")),
   TEMPLATE("Built-in Starter Template", listOf("template")),
 }
 
@@ -398,6 +400,9 @@ data class ConversionProfile(
   val useFlatColorFallbackWhenMissingTexture: Boolean = true,
   val preserveSourceTextureDetails: Boolean = true,
   val unitScaleToBedrockPixels: Float = 16f,
+  val colorQuantizeStep: Int = 16,
+  val surfaceDetailLevel: Int = 2, // 0=Palette Only, 1=Low (2px), 2=Auto/Balanced (up to 4px), 3=High (up to 8px)
+  val optimizeToBudget: Boolean = false,
 ) {
   companion object {
     fun forPreset(preset: ProfilePreset): ConversionProfile =
@@ -410,6 +415,8 @@ data class ConversionProfile(
             greedyCubeMerge = true,
             maxRecommendedCubes = 160,
             targetGeometryFormatVersion = "1.12.0",
+            colorQuantizeStep = 24,
+            surfaceDetailLevel = 1,
           )
         ProfilePreset.ENHANCED_4D ->
           ConversionProfile(
@@ -419,6 +426,8 @@ data class ConversionProfile(
             greedyCubeMerge = true,
             maxRecommendedCubes = 350,
             targetGeometryFormatVersion = "1.12.0",
+            colorQuantizeStep = 16,
+            surfaceDetailLevel = 2,
           )
         ProfilePreset.ADVANCED_8D ->
           ConversionProfile(
@@ -428,6 +437,8 @@ data class ConversionProfile(
             greedyCubeMerge = true,
             maxRecommendedCubes = 750,
             targetGeometryFormatVersion = "1.21.0",
+            colorQuantizeStep = 12,
+            surfaceDetailLevel = 3,
           )
         ProfilePreset.CUSTOM ->
           ConversionProfile(
@@ -437,6 +448,9 @@ data class ConversionProfile(
             greedyCubeMerge = true,
             maxRecommendedCubes = 450,
             targetGeometryFormatVersion = "1.21.0",
+            colorQuantizeStep = 16,
+            surfaceDetailLevel = 2,
+            optimizeToBudget = true,
           )
       }
   }
@@ -591,6 +605,8 @@ enum class MinecraftDefaultAnimation(val label: String) {
   REST("Rest Pose"),
   IDLE("Idle Breathe"),
   WALK("Walk Cycle"),
+  RUN("Run Cycle"),
+  JUMP("Jump / Airborne"),
   ARM_SWING("Attack / Arm Swing"),
   SNEAK("Sneak Crouch"),
   FLY_GLIDE("Elytra / Wing Glide"),

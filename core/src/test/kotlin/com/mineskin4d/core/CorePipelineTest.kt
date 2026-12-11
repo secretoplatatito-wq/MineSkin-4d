@@ -9,6 +9,8 @@ import com.mineskin4d.core.importer.ExternalResourceResolver
 import com.mineskin4d.core.importer.GlbGltfImporter
 import com.mineskin4d.core.importer.ObjMtlImporter
 import com.mineskin4d.core.importer.StarterTemplates
+import com.mineskin4d.core.importer.ZipArchiveImporter
+import com.mineskin4d.core.importer.ZipImportResult
 import com.mineskin4d.core.model.BedrockBoneType
 import com.mineskin4d.core.model.Bone
 import com.mineskin4d.core.model.CompatibilityStatus
@@ -544,6 +546,193 @@ class CorePipelineTest {
     c2.putInt(0x004E4942)
     out.write(c2.array())
     out.write(binBytes)
+    return out.toByteArray()
+  }
+
+  @Test
+  fun `zip archive importer restores route c project bundle and extracts obj plus texture zip`() {
+    val sentinel = StarterTemplates.createIronSentinelRigged()
+    val profile = ConversionProfile.forPreset(ProfilePreset.STANDARD_3D)
+    val conv = BedrockConverter.convert(sentinel, profile)
+    val proj = SkinProject(
+      id = "zip-roundtrip-1",
+      name = "Zip Sentinel",
+      createdAtEpochMs = 10L,
+      updatedAtEpochMs = 20L,
+      model = sentinel,
+      conversionProfile = profile,
+      convertedGeometry = conv.geometry,
+      bakedAtlasTexture = conv.bakedTexture,
+      conversionReport = conv.report,
+    )
+    val routeC = BedrockPackExporter.buildExportPackage(proj, ExportRoute.SOURCE_PROJECT_BUNDLE)
+    val bundleBytes = BedrockPackExporter.writeZipBytes(routeC.files)
+
+    val restoredRes = ZipArchiveImporter.importBytes("sentinel_bundle.zip", bundleBytes)
+    assertTrue(restoredRes is ZipImportResult.RestoredProject)
+    val restoredProj = (restoredRes as ZipImportResult.RestoredProject).project
+    assertEquals(proj.id, restoredProj.id)
+    assertEquals(proj.model.parts.size, restoredProj.model.parts.size)
+
+    // Also test .mcpack/.zip containing an OBJ + companion PNG texture
+    val objBytes = """
+      o Blade
+      v 0 0 0
+      v 1 0 0
+      v 1 1 0
+      vt 0 0
+      vt 1 0
+      vt 1 1
+      f 1/1 2/2 3/3
+    """.trimIndent().toByteArray()
+    val texBytes = PngCodec.encodeRgba(2, 2, IntArray(4) { 0xFF9D6CFF.toInt() })
+    val meshZip = BedrockPackExporter.writeZipBytes(
+      listOf(
+        ExportFileEntry("models/blade.obj", objBytes),
+        ExportFileEntry("textures/blade.png", texBytes),
+      )
+    )
+    val meshRes = ZipArchiveImporter.importBytes("blade_pack.mcpack", meshZip)
+    assertTrue(meshRes is ZipImportResult.ImportedModel)
+    val importedModel = (meshRes as ZipImportResult.ImportedModel).model
+    assertEquals(1, importedModel.parts.size)
+    assertEquals(1, importedModel.textures.size)
+  }
+
+  @Test
+  fun `standalone png skin creates rigged 6-part humanoid and renders 128px thumbnail`() {
+    val pixels = IntArray(64 * 64) { idx -> if (idx % 2 == 0) 0xFF38BDF8.toInt() else 0xFF9D6CFF.toInt() }
+    val tex = com.mineskin4d.core.model.TextureAsset(
+      id = "skin_64",
+      name = "steve_custom.png",
+      width = 64,
+      height = 64,
+      argbPixels = pixels,
+    )
+    val humanoid = StarterTemplates.createTexturedHumanoid(tex, slim = false, projectName = "Steve Custom")
+    assertEquals(6, humanoid.parts.size)
+    assertEquals(7, humanoid.bones.size)
+    val thumb = TextureAtlasBaker.renderModelThumbnail(humanoid, size = 128)
+    assertEquals(128 * 128, thumb.size)
+    assertTrue(thumb.any { ((it ushr 24) and 0xFF) > 0 && it != 0xFF0E1019.toInt() })
+  }
+
+  @Test
+  fun `texture uv transform and pixel brush update coordinates and rgba pixels`() {
+    val base = StarterTemplates.createIronSentinelRigged()
+    val part = base.parts.first()
+    val uBefore = part.vertices.first().uv.u
+    val shifted = TextureAtlasBaker.transformPartUvs(
+      model = base,
+      targetPartId = part.id,
+      offsetU = 0.25f,
+      offsetV = 0f,
+      scaleU = 1f,
+      scaleV = 1f,
+      rotateDeg = 0f,
+    )
+    assertEquals(uBefore + 0.25f, shifted.parts.first().vertices.first().uv.u, 0.0001f)
+
+    val texId = shifted.textures.first().id
+    val painted = TextureAtlasBaker.paintTexturePixel(
+      model = shifted,
+      textureId = texId,
+      normX = 0.5f,
+      normY = 0.5f,
+      argb = 0xFFFF00FF.toInt(),
+      brushRadiusPx = 1,
+    )
+    val pTex = painted.textures.first { it.id == texId }
+    val cx = (0.5f * pTex.width).toInt()
+    val cy = (0.5f * pTex.height).toInt()
+    assertEquals(0xFFFF00FF.toInt(), pTex.argbPixels[cy * pTex.width + cx])
+  }
+
+  @Test
+  fun `rig engine run jump poses and conversion optimizeToBudget work cleanly`() {
+    val sentinel = StarterTemplates.createIronSentinelRigged()
+    val runMats = RigEngine.evaluatePoseTransforms(sentinel.bones, PosePreviewMode.RUN, 0.35f)
+    val jumpMats = RigEngine.evaluatePoseTransforms(sentinel.bones, PosePreviewMode.JUMP, 0.35f)
+    assertEquals(sentinel.bones.size, runMats.size)
+    assertEquals(sentinel.bones.size, jumpMats.size)
+
+    val tightBudget = ConversionProfile(
+      preset = ProfilePreset.CUSTOM,
+      voxelResolutionPerUnit = 16,
+      maxRecommendedCubes = 48,
+      textureResolution = 256,
+      colorQuantizeStep = 12,
+      surfaceDetailLevel = 2,
+      optimizeToBudget = true,
+    )
+    val conv = BedrockConverter.convert(sentinel, tightBudget)
+    assertTrue(conv.geometry.totalCubes > 0)
+    assertTrue(conv.geometry.totalCubes <= 96) // optimized significantly down from unconstrained density
+  }
+
+  @Test
+  fun `gltf importer extracts skeletal animation clips from animated glb`() {
+    val glbBytes = buildAnimatedTriangleGlb()
+    val res = GlbGltfImporter.importBytesWithAnimations("anim_tri.glb", glbBytes)
+    assertEquals(1, res.model.parts.size)
+    assertEquals(1, res.animations.size)
+    assertEquals("SpinWave", res.animations.first().name)
+    assertTrue(res.animations.first().tracks.first().keyframes.size >= 2)
+  }
+
+  private fun buildAnimatedTriangleGlb(): ByteArray {
+    // 36B pos + 8B time (2 floats) + 32B quat (2 vec4) = 76B bin
+    val bin = ByteBuffer.allocate(76).order(ByteOrder.LITTLE_ENDIAN)
+    bin.putFloat(0f); bin.putFloat(0f); bin.putFloat(0f)
+    bin.putFloat(1f); bin.putFloat(0f); bin.putFloat(0f)
+    bin.putFloat(0f); bin.putFloat(1f); bin.putFloat(0f)
+    // times: 0.0, 1.0
+    bin.putFloat(0f); bin.putFloat(1f)
+    // quats: identity (0,0,0,1), 90deg Y (0, 0.7071, 0, 0.7071)
+    bin.putFloat(0f); bin.putFloat(0f); bin.putFloat(0f); bin.putFloat(1f)
+    bin.putFloat(0f); bin.putFloat(0.70710677f); bin.putFloat(0f); bin.putFloat(0.70710677f)
+    val binBytes = bin.array()
+
+    val json = """
+      {
+        "asset":{"version":"2.0"},
+        "scenes":[{"nodes":[0]}],
+        "nodes":[{"mesh":0,"name":"WingBone"}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "animations":[{
+          "name":"SpinWave",
+          "samplers":[{"input":1,"output":2,"interpolation":"LINEAR"}],
+          "channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]
+        }],
+        "buffers":[{"byteLength":76}],
+        "bufferViews":[
+          {"buffer":0,"byteOffset":0,"byteLength":36},
+          {"buffer":0,"byteOffset":36,"byteLength":8},
+          {"buffer":0,"byteOffset":44,"byteLength":32}
+        ],
+        "accessors":[
+          {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+          {"bufferView":1,"componentType":5126,"count":2,"type":"SCALAR"},
+          {"bufferView":2,"componentType":5126,"count":2,"type":"VEC4"}
+        ]
+      }
+    """.trimIndent().replace("\n", "")
+    var jsonBytes = json.toByteArray(Charsets.UTF_8)
+    while (jsonBytes.size % 4 != 0) jsonBytes += ' '.code.toByte()
+
+    val totalLen = 12 + 8 + jsonBytes.size + 8 + binBytes.size
+    val out = ByteArrayOutputStream()
+    val hdr = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+    hdr.putInt(0x46546C67); hdr.putInt(2); hdr.putInt(totalLen)
+    out.write(hdr.array())
+
+    val c1 = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+    c1.putInt(jsonBytes.size); c1.putInt(0x4E4F534A)
+    out.write(c1.array()); out.write(jsonBytes)
+
+    val c2 = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+    c2.putInt(binBytes.size); c2.putInt(0x004E4942)
+    out.write(c2.array()); out.write(binBytes)
     return out.toByteArray()
   }
 }

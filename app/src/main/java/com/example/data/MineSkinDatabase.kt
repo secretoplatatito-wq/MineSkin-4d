@@ -18,6 +18,8 @@ import com.mineskin4d.core.model.ProjectSerializer
 import com.mineskin4d.core.model.ProjectStatus
 import com.mineskin4d.core.model.SkinProject
 import com.mineskin4d.core.model.SourceFormat
+import com.mineskin4d.core.texture.PngCodec
+import com.mineskin4d.core.texture.TextureAtlasBaker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -168,6 +170,13 @@ class ProjectRepository(
       }
     }
 
+    runCatching {
+      val thumbSize = 128
+      val thumbPixels = TextureAtlasBaker.renderModelThumbnail(project.model, thumbSize)
+      val thumbPng = PngCodec.encodeRgba(thumbSize, thumbSize, thumbPixels)
+      File(dir, "thumbnail.png").writeBytes(thumbPng)
+    }
+
     val meta = ProjectMetaEntity(
       id = project.id,
       name = project.name,
@@ -204,6 +213,8 @@ class ProjectRepository(
     if (!srcDir.exists()) return@withContext emptyList()
     srcDir.listFiles()?.filter { it.isFile }?.map { it.name to it.readBytes() }.orEmpty()
   }
+
+  fun getThumbnailFile(projectId: String): File = File(File(projectsRoot, projectId), "thumbnail.png")
 
   suspend fun deleteProject(projectId: String) = withContext(Dispatchers.IO) {
     db.projectDao().deleteById(projectId)

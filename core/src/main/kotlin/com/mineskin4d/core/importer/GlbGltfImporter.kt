@@ -6,12 +6,16 @@ import com.mineskin4d.core.json.JsonNumber
 import com.mineskin4d.core.json.JsonObject
 import com.mineskin4d.core.model.BedrockBoneType
 import com.mineskin4d.core.model.Bone
+import com.mineskin4d.core.model.BoneAnimationTrack
+import com.mineskin4d.core.model.BoneKeyframe
+import com.mineskin4d.core.model.CustomAnimationClip
 import com.mineskin4d.core.model.ImportDiagnostic
 import com.mineskin4d.core.model.ImportReport
 import com.mineskin4d.core.model.Mat4
 import com.mineskin4d.core.model.MaterialAsset
 import com.mineskin4d.core.model.MeshPart
 import com.mineskin4d.core.model.ModelAsset
+import com.mineskin4d.core.model.MotionPreset
 import com.mineskin4d.core.model.Quat
 import com.mineskin4d.core.model.SceneNode
 import com.mineskin4d.core.model.SkinWeight
@@ -28,6 +32,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
 import java.util.UUID
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
 
 fun interface ExternalResourceResolver {
@@ -37,6 +44,11 @@ fun interface ExternalResourceResolver {
 fun interface ImageBytesDecoder {
   fun decode(bytes: ByteArray, hintName: String): DecodedImage?
 }
+
+data class GlbImportResult(
+  val model: ModelAsset,
+  val animations: List<CustomAnimationClip> = emptyList(),
+)
 
 object GlbGltfImporter {
   private const val GLTF_MAGIC = 0x46546C67
@@ -57,7 +69,14 @@ object GlbGltfImporter {
     bytes: ByteArray,
     resourceResolver: ExternalResourceResolver = ExternalResourceResolver { null },
     fallbackImageDecoder: ImageBytesDecoder = ImageBytesDecoder { raw, _ -> PngCodec.decodeRgba(raw) },
-  ): ModelAsset {
+  ): ModelAsset = importBytesWithAnimations(fileName, bytes, resourceResolver, fallbackImageDecoder).model
+
+  fun importBytesWithAnimations(
+    fileName: String,
+    bytes: ByteArray,
+    resourceResolver: ExternalResourceResolver = ExternalResourceResolver { null },
+    fallbackImageDecoder: ImageBytesDecoder = ImageBytesDecoder { raw, _ -> PngCodec.decodeRgba(raw) },
+  ): GlbImportResult {
     val diagnostics = mutableListOf<ImportDiagnostic>()
     val isGlb = bytes.size >= 12 && ByteBuffer.wrap(bytes, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int == GLTF_MAGIC
 
@@ -424,6 +443,111 @@ object GlbGltfImporter {
       )
     }
 
+    // Parse glTF animations if present
+    val animationsJson = root.optArray("animations")?.items.orEmpty().mapNotNull { it as? JsonObject }
+    val importedClips = mutableListOf<CustomAnimationClip>()
+    animationsJson.forEachIndexed { animIdx, animObj ->
+      val animName = animObj.optString("name")?.takeIf { it.isNotBlank() } ?: "glTF Animation ${animIdx + 1}"
+      val samplers = animObj.optArray("samplers")?.items.orEmpty().mapNotNull { it as? JsonObject }
+      val channels = animObj.optArray("channels")?.items.orEmpty().mapNotNull { it as? JsonObject }
+      val boneFrames = linkedMapOf<String, MutableMap<Float, Pair<Vec3?, Vec3?>>>() // boneId -> time -> (rotDeg, posOff)
+      var maxTime = 0.5f
+
+      for (ch in channels) {
+        val samplerIdx = ch.optInt("sampler") ?: continue
+        val sampler = samplers.getOrNull(samplerIdx) ?: continue
+        val target = ch.optObject("target") ?: continue
+        val targetNode = target.optInt("node") ?: continue
+        val path = target.optString("path") ?: continue
+        val nObj = nodesJson.getOrNull(targetNode)
+        val nName = nObj?.optString("name")?.takeIf { it.isNotBlank() } ?: "node_$targetNode"
+        val targetBoneId = jointNodeToBoneId[targetNode]
+          ?: bones.firstOrNull { it.name == nName }?.id
+          ?: run {
+            val newBoneId = "bone_node_$targetNode"
+            val pivot = worldMatrix(targetNode).transformPoint(Vec3.ZERO)
+            bones += Bone(
+              id = newBoneId,
+              name = nName,
+              parentId = null,
+              pivot = pivot,
+              targetBedrockBone = guessBedrockBoneType(nName),
+              sourceArmatureBone = nName,
+            )
+            jointNodeToBoneId[targetNode] = newBoneId
+            for (pIdx in parts.indices) {
+              if (parts[pIdx].assignedBoneId == null && parts[pIdx].sourceNodeName == nName) {
+                parts[pIdx] = parts[pIdx].copy(assignedBoneId = newBoneId)
+              }
+            }
+            newBoneId
+          }
+
+        val inputAcc = sampler.optInt("input") ?: continue
+        val outputAcc = sampler.optInt("output") ?: continue
+        val times = readScalarFloatAccessor(inputAcc, accessors, bufferViews, buffers)
+        if (times.isEmpty()) continue
+
+        val mapForBone = boneFrames.getOrPut(targetBoneId) { linkedMapOf() }
+        when (path) {
+          "rotation" -> {
+            val quats = readVec4FloatAccessor(outputAcc, accessors, bufferViews, buffers)
+            val count = minOf(times.size, quats.size)
+            for (k in 0 until count) {
+              val t = times[k].coerceAtLeast(0f)
+              if (t > maxTime) maxTime = t
+              val q = quats[k]
+              val euler = quatToEulerDegrees(q[0], q[1], q[2], q[3])
+              val prev = mapForBone[t]
+              mapForBone[t] = euler to prev?.second
+            }
+          }
+          "translation" -> {
+            val vecs = readVec3Accessor(outputAcc, accessors, bufferViews, buffers)
+            val count = minOf(times.size, vecs.size)
+            for (k in 0 until count) {
+              val t = times[k].coerceAtLeast(0f)
+              if (t > maxTime) maxTime = t
+              val prev = mapForBone[t]
+              mapForBone[t] = prev?.first to vecs[k]
+            }
+          }
+        }
+      }
+
+      val tracks = boneFrames.map { (boneId, frameMap) ->
+        val kfs = frameMap.entries.sortedBy { it.key }.map { (t, pair) ->
+          BoneKeyframe(
+            timeSec = t,
+            rotationDeg = pair.first ?: Vec3.ZERO,
+            positionOffset = pair.second ?: Vec3.ZERO,
+          )
+        }
+        BoneAnimationTrack(
+          boneId = boneId,
+          preset = MotionPreset.STATIC,
+          keyframes = kfs,
+        )
+      }
+      if (tracks.isNotEmpty()) {
+        importedClips += CustomAnimationClip(
+          id = "gltf_anim_${animIdx}_${UUID.randomUUID().toString().take(6)}",
+          name = animName,
+          loop = true,
+          lengthSec = maxTime.coerceIn(0.25f, 30f),
+          tracks = tracks,
+        )
+      }
+    }
+
+    if (importedClips.isNotEmpty()) {
+      diagnostics += ImportDiagnostic(
+        ValidationSeverity.PASS,
+        "GLTF_ANIMATIONS_IMPORTED",
+        "Imported ${importedClips.size} skeletal animation clip(s) from ${if (isGlb) "GLB" else "glTF"}.",
+      )
+    }
+
     val report = ImportReport(
       sourceFormat = format,
       fileName = fileName,
@@ -437,7 +561,7 @@ object GlbGltfImporter {
       diagnostics = diagnostics,
     )
 
-    return ModelAsset(
+    val model = ModelAsset(
       id = UUID.randomUUID().toString(),
       name = fileName.substringBeforeLast('.'),
       sourceFormat = format,
@@ -449,6 +573,7 @@ object GlbGltfImporter {
       nodes = sceneNodes,
       importReport = report,
     )
+    return GlbImportResult(model, importedClips)
   }
 
   internal fun guessBedrockBoneType(name: String): BedrockBoneType {
@@ -643,6 +768,30 @@ object GlbGltfImporter {
   ): List<Int> {
     val r = openAccessor(accIndex, accessors, bufferViews, buffers) ?: return emptyList()
     return List(r.count) { i -> r.readComponentAsInt(i, 0) }
+  }
+
+  private fun readScalarFloatAccessor(
+    accIndex: Int,
+    accessors: List<JsonObject>,
+    bufferViews: List<JsonObject>,
+    buffers: List<ByteArray>,
+  ): List<Float> {
+    val r = openAccessor(accIndex, accessors, bufferViews, buffers) ?: return emptyList()
+    return List(r.count) { i -> r.readComponentAsFloat(i, 0) }
+  }
+
+  private fun quatToEulerDegrees(x: Float, y: Float, z: Float, w: Float): Vec3 {
+    val sinrCosp = 2f * (w * x + y * z)
+    val cosrCosp = 1f - 2f * (x * x + y * y)
+    val rx = Math.toDegrees(atan2(sinrCosp.toDouble(), cosrCosp.toDouble())).toFloat()
+
+    val sinp = (2f * (w * y - z * x)).coerceIn(-1f, 1f)
+    val ry = Math.toDegrees(asin(sinp.toDouble())).toFloat()
+
+    val sinyCosp = 2f * (w * z + x * y)
+    val cosyCosp = 1f - 2f * (y * y + z * z)
+    val rz = Math.toDegrees(atan2(sinyCosp.toDouble(), cosyCosp.toDouble())).toFloat()
+    return Vec3(rx, ry, rz)
   }
 }
 

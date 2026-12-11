@@ -145,6 +145,9 @@ object ProjectSerializer {
         "useFlatColorFallbackWhenMissingTexture" to profile.useFlatColorFallbackWhenMissingTexture,
         "preserveSourceTextureDetails" to profile.preserveSourceTextureDetails,
         "unitScaleToBedrockPixels" to profile.unitScaleToBedrockPixels,
+        "colorQuantizeStep" to profile.colorQuantizeStep,
+        "surfaceDetailLevel" to profile.surfaceDetailLevel,
+        "optimizeToBudget" to profile.optimizeToBudget,
       ),
       "model" to jsonObjectOf(
         "id" to project.model.id,
@@ -189,6 +192,9 @@ object ProjectSerializer {
       useFlatColorFallbackWhenMissingTexture = profObj?.optBool("useFlatColorFallbackWhenMissingTexture") ?: true,
       preserveSourceTextureDetails = profObj?.optBool("preserveSourceTextureDetails") ?: true,
       unitScaleToBedrockPixels = profObj?.optDouble("unitScaleToBedrockPixels")?.toFloat() ?: 16f,
+      colorQuantizeStep = profObj?.optInt("colorQuantizeStep") ?: 16,
+      surfaceDetailLevel = profObj?.optInt("surfaceDetailLevel") ?: 2,
+      optimizeToBudget = profObj?.optBool("optimizeToBudget") ?: false,
     )
 
     val modelObj = root.optObject("model") ?: throw IllegalArgumentException("Missing model object")

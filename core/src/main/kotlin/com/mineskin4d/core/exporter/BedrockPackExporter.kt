@@ -14,6 +14,7 @@ import com.mineskin4d.core.model.ExportPackage
 import com.mineskin4d.core.model.ExportRoute
 import com.mineskin4d.core.model.MotionPreset
 import com.mineskin4d.core.model.ParticleAttachment
+import com.mineskin4d.core.model.ProjectSerializer
 import com.mineskin4d.core.model.SkinProject
 import com.mineskin4d.core.model.Vec3
 import com.mineskin4d.core.texture.PngCodec
@@ -291,10 +292,56 @@ object BedrockPackExporter {
       "includesOriginalSourceAssets" to (project.includeSourceInBundle && sourceModelFiles.isNotEmpty()),
     )
 
+    val skin64 = TextureAtlasBaker.bakeStandardSkin64x64(project.model, project.slimModel)
+    val fullProjectJson = ProjectSerializer.toJson(
+      project.copy(
+        convertedGeometry = conv.first,
+        bakedAtlasTexture = conv.second,
+      )
+    )
+
+    val materialsMeta = jsonObjectOf(
+      "materials" to project.model.materials.map { m ->
+        jsonObjectOf(
+          "id" to m.id,
+          "name" to m.name,
+          "baseColorArgb" to m.baseColorArgb,
+          "textureId" to m.textureId,
+          "alphaMode" to m.alphaMode,
+          "doubleSided" to m.doubleSided,
+        )
+      }
+    )
+
+    val rigMeta = jsonObjectOf(
+      "bones" to project.model.bones.map { b ->
+        jsonObjectOf(
+          "id" to b.id,
+          "name" to b.name,
+          "parentId" to b.parentId,
+          "targetBedrockBone" to b.targetBedrockBone.id,
+          "pivot" to vec3Array(b.pivot),
+          "rotationDeg" to vec3Array(b.rotationDeg),
+        )
+      },
+      "partAssignments" to project.model.parts.map { p ->
+        jsonObjectOf(
+          "partId" to p.id,
+          "partName" to p.name,
+          "assignedBoneId" to p.assignedBoneId,
+          "triangles" to p.triangles.size,
+        )
+      },
+    )
+
     val entries = mutableListOf(
-      ExportFileEntry("project.json", projectSummary.toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8)),
+      ExportFileEntry("project.json", fullProjectJson.toByteArray(StandardCharsets.UTF_8)),
+      ExportFileEntry("metadata/summary.json", projectSummary.toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8)),
+      ExportFileEntry("metadata/materials.json", materialsMeta.toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8)),
+      ExportFileEntry("metadata/rig.json", rigMeta.toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8)),
       ExportFileEntry("geometry/${slug}.geo.json", serializeBedrockGeometry(conv.first).toJsonString(pretty = true).toByteArray(StandardCharsets.UTF_8)),
       ExportFileEntry("textures/${slug}_atlas.png", PngCodec.encodeRgba(conv.second.width, conv.second.height, conv.second.argbPixels)),
+      ExportFileEntry("textures/${slug}_skin_64x64.png", PngCodec.encodeRgba(skin64.width, skin64.height, skin64.argbPixels)),
     )
 
     project.customAnimations.firstOrNull { it.id == project.activeCustomAnimationId }
@@ -324,7 +371,8 @@ object BedrockPackExporter {
       fileName = "${slug}_project_bundle.zip",
       files = entries,
       installGuide = listOf(
-        "Save '${slug}_project_bundle.zip' as a portable backup containing project metadata, converted Bedrock geometry JSON, and baked textures.",
+        "Save '${slug}_project_bundle.zip' as a portable, re-openable backup containing full project.json, materials & rig metadata, Bedrock geometry JSON, baked atlas, and 64x64 skin PNG.",
+        "To resume editing later, pick '${slug}_project_bundle.zip' in the Import screen on Android or Desktop.",
         if (project.includeSourceInBundle) "Source model files were included per your export preference."
         else "Source model files were excluded to keep third-party assets separate.",
       ),
