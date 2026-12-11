@@ -393,9 +393,27 @@ export function App() {
                   <h3>Shared Core & Build Commands</h3>
                 </div>
                 <p>
-                  No fake download counts or unsigned placeholder installers are hosted here. When
-                  GitHub Releases are published from tagged CI workflows, APKs and desktop archives
-                  appear directly on the repository’s Releases page.
+                  No fake download counts or placeholder binaries are hosted here. Download the
+                  latest CI debug APK from{' '}
+                  <a
+                    href={`${REPO_URL}/actions/workflows/android-ci.yml`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: 'var(--cyan)', textDecoration: 'underline' }}
+                  >
+                    Actions → Android CI → Artifacts
+                  </a>
+                  , or trigger/tag a release via <code>.github/workflows/release.yml</code> to
+                  publish APKs and Windows bundles directly on{' '}
+                  <a
+                    href={`${REPO_URL}/releases`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: 'var(--cyan)', textDecoration: 'underline' }}
+                  >
+                    GitHub Releases
+                  </a>
+                  .
                 </p>
                 <pre className="code-box">
 {`# Core unit & integration tests (13 tests)

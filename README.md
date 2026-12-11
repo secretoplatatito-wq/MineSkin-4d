@@ -175,7 +175,11 @@ MineSkin-4D/
 npm --prefix website install && npm --prefix website run build
 ```
 
-> **Windows `.exe` Note**: Windows packaging (`jpackage` app-image) is configured in [`.github/workflows/desktop-windows.yml`](.github/workflows/desktop-windows.yml) to run on `windows-latest`. No Windows binary is fabricated or claimed from Linux environments.
+> **Where to Download the APK**:
+> - **GitHub Actions CI (Every push to `main`)**: Open **Actions → Android CI → latest green run → Artifacts → `mineskin-4d-debug-apk`**.
+> - **GitHub Releases**: Push a version tag (`git tag v1.0.0 && git push --tags`) or run **Actions → Publish Release** (`.github/workflows/release.yml`) to attach the Android APK and Windows `.zip` directly to **Releases**.
+> - **AI Studio**: Use the **Settings / Export** menu in Google AI Studio to generate an APK/AAB directly from the project.
+> - **Windows `.exe` Note**: Windows packaging (`jpackage` app-image) is configured in [`.github/workflows/desktop-windows.yml`](.github/workflows/desktop-windows.yml) and [`.github/workflows/release.yml`](.github/workflows/release.yml) on `windows-latest`.
 
 ---
 
