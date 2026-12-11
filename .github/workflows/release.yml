@@ -4,10 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.0.0)'
+        description: 'Release tag name (e.g. v1.0.0 or beta)'
         required: true
         default: 'v1.0.0'
 
@@ -100,6 +102,7 @@ jobs:
 
   publish:
     needs: [android-release, windows-release]
+    if: ${{ !cancelled() && needs.android-release.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -115,17 +118,29 @@ jobs:
         run: |
           TAG="${{ github.event.inputs.tag }}"
           if [ -z "$TAG" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          fi
+          if [ -z "$TAG" ]; then
             TAG="${GITHUB_REF_NAME}"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub Release with APK & Desktop assets
+      - name: Create or update GitHub Release with APK & Desktop assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ steps.tag_meta.outputs.tag }}" \
-            artifacts/release-android-apks/*.apk \
-            artifacts/release-windows-zip/MineSkin4D-windows-x64.zip \
-            --title "MineSkin 4D ${{ steps.tag_meta.outputs.tag }}" \
-            --notes "Automated release built from verified :core, :app, and :desktop workflows. Note: unsigned/debug APKs are signed with an ephemeral debug keystore unless repository signing secrets are configured." \
-            --latest
+          TAG="${{ steps.tag_meta.outputs.tag }}"
+          FILES=()
+          for f in artifacts/release-android-apks/*.apk artifacts/release-windows-zip/*.zip; do
+            if [ -f "$f" ]; then
+              FILES+=("$f")
+            fi
+          done
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "MineSkin 4D $TAG" \
+              --notes "Automated release built from verified :core and :app workflows (plus optional :desktop Windows bundle when built). Debug APKs are signed with an ephemeral debug keystore unless repository signing secrets are configured." \
+              --latest
+          fi
